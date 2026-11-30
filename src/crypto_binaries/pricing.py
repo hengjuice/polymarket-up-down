@@ -1,0 +1,108 @@
+"""Fair value of an up/down binary.
+
+An up/down event pays $1 on UP if the settlement price at the end of the window
+is >= the strike (the price at the start). Under a driftless lognormal model
+over a few minutes:
+
+    P(UP) = Phi( ln(S / K) / (sigma * sqrt(tau)) )
+
+with ``sigma`` in log-return units per sqrt-second and ``tau`` in seconds.
+
+TWAP settlement: markets listed from 2026-11-28 resolve on a Chainlink
+"TWAP 60s" stream rather than a point price (see ``markets/gamma.py``). If the
+settlement price is a TWAP over the final ``L`` seconds, the averaging removes
+variance. With ``tau >= L``, the log-TWAP variance is
+``sigma^2 * (tau - L) + sigma^2 * L / 3``. With ``tau < L``, part of the average
+is already fixed (``realized_avg`` over the elapsed ``L - tau`` seconds). Pass
+``twap_s`` to use that model, and check it against recorded resolutions
+before trusting it.
+"""
+
+from __future__ import annotations
+
+import math
+
+
+def norm_cdf(x: float) -> float:
+    return 0.5 * math.erfc(-x / math.sqrt(2.0))
+
+
+def digital_up_prob(
+    spot: float,
+    strike: float,
+    sigma: float,
+    tau_s: float,
+    *,
+    twap_s: float = 0.0,
+    realized_avg: float | None = None,
+) -> float:
+    """Probability the event settles UP.
+
+    spot: current estimate of the settlement-source price.
+    strike: the settlement-source price at the start of the window.
+    sigma: volatility of log price per sqrt-second (``EwmaVol.sigma``).
+    tau_s: seconds until the end of the window.
+    twap_s: settlement averaging window in seconds (0 = point price).
+    realized_avg: average price so far inside the TWAP window, needed when
+        ``tau_s < twap_s``.
+    """
+    if spot <= 0.0 or strike <= 0.0:
+        raise ValueError("spot and strike must be positive")
+    log_mean = math.log(spot)
+    if twap_s <= 0.0:
+        var = sigma * sigma * max(tau_s, 0.0)
+    elif tau_s >= twap_s:
+        var = sigma * sigma * ((tau_s - twap_s) + twap_s / 3.0)
+    else:
+        if realized_avg is None or realized_avg <= 0.0:
+            raise ValueError("realized_avg is required inside the TWAP window")
+        tau = max(tau_s, 0.0)
+        elapsed = twap_s - tau
+        log_mean = (elapsed * math.log(realized_avg) + tau * math.log(spot)) / twap_s
+        var = (tau / twap_s) ** 2 * sigma * sigma * tau / 3.0
+    distance = log_mean - math.log(strike)
+    if var <= 0.0:
+        return 1.0 if distance >= 0.0 else 0.0
+    return norm_cdf(distance / math.sqrt(var))
+
+
+class EwmaVol:
+    """Exponentially weighted realized volatility from irregular price updates.
+
+    Samples at most once per ``min_dt_s`` and weights each squared log return
+    by elapsed time, so feed bursts do not distort the estimate. ``sigma`` is
+    per sqrt-second; multiply by ``sqrt(31_536_000)`` for an annualized figure.
+    """
+
+    def __init__(self, halflife_s: float = 300.0, min_dt_s: float = 1.0) -> None:
+        self.halflife_s = halflife_s
+        self.min_dt_s = min_dt_s
+        self._last_ts_ns: int | None = None
+        self._last_price = 0.0
+        self._var: float | None = None
+
+    def update(self, ts_ns: int, price: float) -> None:
+        if price <= 0.0:
+            return
+        if self._last_ts_ns is None:
+            self._last_ts_ns, self._last_price = ts_ns, price
+            return
+        dt = (ts_ns - self._last_ts_ns) / 1e9
+        if dt < self.min_dt_s:
+            return
+        r = math.log(price / self._last_price)
+        rate = r * r / dt
+        if self._var is None:
+            self._var = rate
+        else:
+            decay = 0.5 ** (dt / self.halflife_s)
+            self._var = decay * self._var + (1.0 - decay) * rate
+        self._last_ts_ns, self._last_price = ts_ns, price
+
+    @property
+    def ready(self) -> bool:
+        return self._var is not None
+
+    @property
+    def sigma(self) -> float:
+        return math.sqrt(self._var) if self._var is not None else math.nan
