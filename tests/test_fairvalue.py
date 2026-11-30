@@ -5,8 +5,10 @@ import pytest
 from crypto_binaries.book import BookStore
 from crypto_binaries.bus import Bus
 from crypto_binaries.events import BookEvent, MarketMeta, PriceTick
-from crypto_binaries.fairvalue import FairValuePredictor
+from crypto_binaries.fairvalue import MODELS, FairValuePredictor, ModelSpec
 from crypto_binaries.pricing import digital_up_prob
+
+V1_ONLY = (MODELS[0],)
 
 S = 1_000_000_000
 START = 1_795_833_300 * S
@@ -27,11 +29,11 @@ def _tick(ts_ns, price, venue="chainlink"):
     return PriceTick(venue=venue, kind="oracle", asset="BTC", ts_exch_ns=ts_ns, ts_recv_ns=ts_ns, price=price)
 
 
-def _setup(min_vol_samples=10):
+def _setup(min_vol_samples=10, models=V1_ONLY):
     bus = Bus()
     books = BookStore()
     bus.subscribe(books, BookEvent)
-    predictor = FairValuePredictor(bus, books, min_vol_samples=min_vol_samples)
+    predictor = FairValuePredictor(bus, books, min_vol_samples=min_vol_samples, models=models)
     return bus, books, predictor
 
 
@@ -93,6 +95,31 @@ def test_waits_for_volatility_warmup_and_ignores_other_venues():
     for t in range(START // S - 30, START // S + 30):
         bus2.publish(_tick(t * S, 60_000.0, venue="binance"))
     assert predictor2.predict(START + 60 * S) == []
+
+
+def test_every_model_priced_at_the_same_instant_with_its_own_vol():
+    bus, _, predictor = _setup(models=MODELS)
+    bus.publish(_meta())
+    _feed_path(bus, START // S - 120, START // S)  # enough history for 30 s returns
+    bus.publish(_tick(START, 60_000.0))
+    _feed_path(bus, START // S + 1, START // S + 60)
+
+    preds = predictor.predict(START + 90 * S)
+    assert sorted(p.model for p in preds) == ["lognormal-v1", "lognormal-v2"]
+    v1, v2 = sorted(preds, key=lambda p: p.model)
+    assert v1.ts_recv_ns == v2.ts_recv_ns and v1.strike == v2.strike and v1.spot == v2.spot
+    # The zig-zag path mean-reverts every second: big 1 s returns, tiny 30 s returns.
+    assert v2.sigma < v1.sigma
+
+
+def test_model_waits_for_its_own_warmup():
+    slow = ModelSpec("slow", vol_halflife_s=600.0, vol_horizon_s=300.0)
+    bus, _, predictor = _setup(models=(MODELS[0], slow))
+    bus.publish(_meta())
+    _feed_path(bus, START // S - 60, START // S)
+    bus.publish(_tick(START, 60_000.0))
+    _feed_path(bus, START // S + 1, START // S + 30)
+    assert [p.model for p in predictor.predict(START + 40 * S)] == ["lognormal-v1"]
 
 
 def test_no_predictions_before_start_or_after_end():
