@@ -1,4 +1,4 @@
-"""Command line: ``cbin record`` and ``cbin inspect``."""
+"""Command line: ``cbin record``, ``cbin inspect``, ``cbin calibrate`` and ``cbin backtest``."""
 
 from __future__ import annotations
 
@@ -13,9 +13,11 @@ from pathlib import Path
 from crypto_binaries.book import BookStore
 from crypto_binaries.bus import Bus
 from crypto_binaries.events import BookEvent, MarketMeta
+from crypto_binaries.fairvalue import FairValuePredictor
 from crypto_binaries.feeds import UNDERLYING_FEEDS, PolymarketMarketFeed
 from crypto_binaries.markets import MarketRegistry, SeriesSpec
 from crypto_binaries.record import ParquetSink
+from crypto_binaries.record.reader import read_table
 from crypto_binaries.stats import FeedStats
 
 log = logging.getLogger("cbin")
@@ -43,6 +45,13 @@ async def record(args: argparse.Namespace) -> None:
     feeds = [UNDERLYING_FEEDS[name](bus, assets) for name in feed_names]
     for feed in feeds:
         tasks.append(asyncio.create_task(feed.run(stop), name=feed.name))
+
+    predictor = None
+    if args.predict_every > 0:
+        if "chainlink" not in feed_names:
+            log.warning("predictions need the chainlink feed; none will be logged")
+        predictor = FairValuePredictor(bus, books, every_s=args.predict_every)
+        tasks.append(asyncio.create_task(predictor.run(stop), name="predictor"))
 
     market_feeds: dict[str, tuple[PolymarketMarketFeed, asyncio.Event, asyncio.Task]] = {}
 
@@ -84,25 +93,30 @@ async def record(args: argparse.Namespace) -> None:
             if args.duration and now - started >= args.duration:
                 break
             if now - last_report >= args.stats_every:
-                _report(stats, books, sink, registry, feeds, market_feeds, now - last_report)
+                _report(stats, books, sink, registry, feeds, market_feeds, predictor, now - last_report)
                 last_report = now
     finally:
         log.info("stopping")
         stop.set()
         await asyncio.gather(registry_task, *tasks, return_exceptions=True)
-        _report(stats, books, sink, registry, feeds, market_feeds, time.monotonic() - last_report)
+        _report(stats, books, sink, registry, feeds, market_feeds, predictor,
+                time.monotonic() - last_report)
         sink_stop.set()
         await asyncio.gather(sink_task, return_exceptions=True)
         log.info("rows written: %s", dict(sink.rows_written))
 
 
-def _report(stats, books, sink, registry, feeds, market_feeds, interval_s: float) -> None:
+def _report(stats, books, sink, registry, feeds, market_feeds, predictor, interval_s: float) -> None:
     lines = stats.report(interval_s)
     pm_msgs = sum(f.msg_count for f, _, _ in market_feeds.values())
     errors = sum(f.parse_errors for f in feeds) + sum(f.parse_errors for f, _, _ in market_feeds.values())
+    priced = ""
+    if predictor is not None:
+        with_strike = sum(1 for m in predictor.markets.values() if m.strike == m.strike)
+        priced = f" | predictions={predictor.emitted} (markets with strike={with_strike})"
     log.info(
         "markets active=%d pending=%d resolved=%d | book checks=%d mismatches=%d | "
-        "parse errors=%d | pm msgs=%d | buffered=%d",
+        "parse errors=%d | pm msgs=%d | buffered=%d%s",
         len(registry.active),
         len(registry.pending),
         len(registry.resolved),
@@ -111,40 +125,79 @@ def _report(stats, books, sink, registry, feeds, market_feeds, interval_s: float
         errors,
         pm_msgs,
         sink.buffered_rows(),
+        priced,
     )
     for line in lines:
         log.info("  %s", line)
 
 
 def inspect(args: argparse.Namespace) -> None:
-    import pyarrow.parquet as pq
-
     root = Path(args.root)
     if not root.exists():
         raise SystemExit(f"{root} does not exist")
     for table_dir in sorted(p for p in root.iterdir() if p.is_dir()):
-        files = sorted(table_dir.rglob("*.parquet"))
-        rows = 0
-        unreadable = 0
-        for f in files:
-            try:
-                rows += pq.read_metadata(f).num_rows
-            except Exception:  # noqa: BLE001 - file still open by a running recorder
-                unreadable += 1
-        note = f" ({unreadable} still open)" if unreadable else ""
-        print(f"{table_dir.name:<12} {len(files):4d} files {rows:12,d} rows{note}")
-        if table_dir.name in {"prices", "trades"} and files:
-            table = pq.read_table(table_dir, columns=["venue", "asset"])
-            counts = table.group_by(["venue", "asset"]).aggregate([("venue", "count")])
+        name = table_dir.name
+        read = read_table(root, name)
+        rows = read.table.num_rows if read.table is not None else 0
+        note = f" ({read.skipped} still open)" if read.skipped else ""
+        print(f"{name:<12} {read.files:4d} files {rows:12,d} rows{note}")
+        if read.table is None:
+            continue
+        if name in {"prices", "trades"}:
+            counts = read.table.group_by(["venue", "asset"]).aggregate([("venue", "count")])
             for row in counts.to_pylist():
                 print(f"    {row['venue']:<12} {row['asset'][:20]:<20} {row['venue_count']:10,d}")
-        if table_dir.name in {"markets", "resolutions"} and files:
-            for row in pq.read_table(table_dir).to_pylist()[-10:]:
-                if table_dir.name == "markets":
-                    print(f"    {row['slug']}  twap={row['twap_enabled']}/{row['twap_lookback_s']}s"
-                          f"  fee={row['fee_rate']}")
-                else:
-                    print(f"    {row['slug']}  up={row['up_price']}  down={row['down_price']}")
+        elif name == "markets":
+            for row in read.table.to_pylist()[-10:]:
+                print(f"    {row['slug']}  rule={row.get('settle_rule')}"
+                      f"  twap={row['twap_enabled']}/{row['twap_lookback_s']}s  fee={row['fee_rate']}")
+        elif name == "resolutions":
+            for row in read.table.to_pylist()[-10:]:
+                print(f"    {row['slug']}  up={row['up_price']}  down={row['down_price']}")
+        elif name == "predictions":
+            counts = read.table.group_by(["slug"]).aggregate([("slug", "count")])
+            print(f"    {counts.num_rows} events priced")
+
+
+def calibrate(args: argparse.Namespace) -> None:
+    from crypto_binaries.calibration import load_scored, report
+
+    root = Path(args.root)
+    if not root.exists():
+        raise SystemExit(f"{root} does not exist")
+    models = [m.strip() for m in args.models.split(",") if m.strip()] if args.models else None
+    print(report(load_scored(root, models=models)))
+
+
+def backtest(args: argparse.Namespace) -> None:
+    from crypto_binaries.backtest import BacktestConfig, format_report, run_backtest
+    from crypto_binaries.sim import QUEUE_MODES, FeeModel
+    from crypto_binaries.strategies import STRATEGIES, FairValueTakerConfig
+
+    root = Path(args.root)
+    if not root.exists():
+        raise SystemExit(f"{root} does not exist")
+    latencies = [float(x) for x in args.latency_ms.split(",") if x.strip()]
+    queues = [q.strip() for q in args.queue.split(",") if q.strip()]
+    bad = sorted(set(queues) - set(QUEUE_MODES))
+    if bad:
+        raise SystemExit(f"unknown queue mode {bad}; choose from {list(QUEUE_MODES)}")
+    series = tuple(s.strip() for s in args.series.split(",") if s.strip())
+    fees = FeeModel(enabled=not args.no_fees, maker_rebates=args.maker_rebates)
+
+    results = []
+    for latency in latencies:
+        for queue in queues:
+            strategy = STRATEGIES[args.strategy](
+                config=FairValueTakerConfig(model=args.model, min_edge=args.min_edge, stake=args.stake)
+            )
+            cfg = BacktestConfig(
+                root=root, series=series, latency_ms=latency, queue=queue,
+                start_cash=args.cash, fees=fees,
+            )
+            log.info("running %s with %g ms delay, %s queue ...", args.strategy, latency, queue)
+            results.append(run_backtest(strategy, cfg))
+    print(format_report(results))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -163,9 +216,31 @@ def main(argv: list[str] | None = None) -> None:
     rec.add_argument("--stats-every", type=float, default=30.0)
     rec.add_argument("--flush-s", type=float, default=2.0)
     rec.add_argument("--rotate-s", type=int, default=300)
+    rec.add_argument("--predict-every", type=float, default=5.0,
+                     help="seconds between fair-value predictions per event (0 = off)")
 
     ins = sub.add_parser("inspect", help="summarize a recording directory")
     ins.add_argument("root", nargs="?", default="data")
+
+    cal = sub.add_parser("calibrate", help="score logged predictions against resolutions")
+    cal.add_argument("root", nargs="?", default="data")
+    cal.add_argument("--models", default=None,
+                     help="comma-separated model ids to compare (default: every model in the log)")
+
+    bt = sub.add_parser("backtest", help="replay a recording through a strategy and the fill simulator")
+    bt.add_argument("root", nargs="?", default="data")
+    bt.add_argument("--series", default="btc-5m", help="comma-separated series to replay")
+    bt.add_argument("--strategy", default="fair-value-taker", choices=["fair-value-taker"])
+    bt.add_argument("--model", default="lognormal-v2", help="fair-value model id")
+    bt.add_argument("--min-edge", type=float, default=0.03, help="minimum edge in $ per share after fees")
+    bt.add_argument("--stake", type=float, default=50.0, help="$ per event")
+    bt.add_argument("--latency-ms", default="150",
+                    help="order delay in ms; comma-separated values run one backtest each, e.g. 0,150,500")
+    bt.add_argument("--queue", default="conservative",
+                    help="maker queue model: conservative, optimistic, or both comma-separated")
+    bt.add_argument("--cash", type=float, default=1000.0, help="starting cash in $")
+    bt.add_argument("--no-fees", action="store_true", help="turn trading fees off")
+    bt.add_argument("--maker-rebates", action="store_true", help="credit maker rebates (optimistic)")
 
     args = parser.parse_args(argv)
     logging.basicConfig(
@@ -181,6 +256,10 @@ def main(argv: list[str] | None = None) -> None:
             asyncio.run(record(args))
     elif args.command == "inspect":
         inspect(args)
+    elif args.command == "calibrate":
+        calibrate(args)
+    elif args.command == "backtest":
+        backtest(args)
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ before trusting it.
 from __future__ import annotations
 
 import math
+from collections import deque
 
 
 def norm_cdf(x: float) -> float:
@@ -69,35 +70,66 @@ def digital_up_prob(
 class EwmaVol:
     """Exponentially weighted realized volatility from irregular price updates.
 
-    Samples at most once per ``min_dt_s`` and weights each squared log return
-    by elapsed time, so feed bursts do not distort the estimate. ``sigma`` is
-    per sqrt-second; multiply by ``sqrt(31_536_000)`` for an annualized figure.
+    Samples at most once per ``min_dt_s``. Each sample contributes
+    ``r^2 / dt``, a variance rate per second, so feed bursts and gaps do not
+    distort the estimate. ``sigma`` is per sqrt-second; multiply by
+    ``sqrt(31_536_000)`` for an annualized figure.
+
+    ``horizon_s`` sets the return horizon. With 0 (the default) each sample
+    uses the return since the previous sample. With e.g. 30, each sample uses
+    the overlapping return over the last ~30 s. That matters for smoothed
+    series such as the Chainlink stream, whose 1 s returns are positively
+    autocorrelated: per-second variance then understates the variance over a
+    pricing horizon, and a longer return horizon captures it (measured
+    variance ratio ~1.6-2.1 at 5-30 s on 2026-11-30).
     """
 
-    def __init__(self, halflife_s: float = 300.0, min_dt_s: float = 1.0) -> None:
+    def __init__(self, halflife_s: float = 300.0, min_dt_s: float = 1.0, horizon_s: float = 0.0) -> None:
         self.halflife_s = halflife_s
         self.min_dt_s = min_dt_s
+        self.horizon_s = horizon_s
         self._last_ts_ns: int | None = None
         self._last_price = 0.0
         self._var: float | None = None
+        self._history: deque[tuple[int, float]] = deque()
+        self.samples = 0  # number of returns folded into the estimate
 
     def update(self, ts_ns: int, price: float) -> None:
         if price <= 0.0:
             return
-        if self._last_ts_ns is None:
-            self._last_ts_ns, self._last_price = ts_ns, price
+        if self._last_ts_ns is not None and (ts_ns - self._last_ts_ns) / 1e9 < self.min_dt_s:
             return
-        dt = (ts_ns - self._last_ts_ns) / 1e9
-        if dt < self.min_dt_s:
+        base = self._base(ts_ns)
+        step_s = (ts_ns - self._last_ts_ns) / 1e9 if self._last_ts_ns is not None else 0.0
+        self._last_ts_ns, self._last_price = ts_ns, price
+        if self.horizon_s > 0.0:
+            self._history.append((ts_ns, price))
+        if base is None:
             return
-        r = math.log(price / self._last_price)
+        base_ts, base_price = base
+        dt = (ts_ns - base_ts) / 1e9
+        r = math.log(price / base_price)
         rate = r * r / dt
         if self._var is None:
             self._var = rate
         else:
-            decay = 0.5 ** (dt / self.halflife_s)
+            decay = 0.5 ** (step_s / self.halflife_s)
             self._var = decay * self._var + (1.0 - decay) * rate
-        self._last_ts_ns, self._last_price = ts_ns, price
+        self.samples += 1
+
+    def _base(self, ts_ns: int) -> tuple[int, float] | None:
+        """The price the next return is measured from, or None if there is none yet."""
+        if self.horizon_s <= 0.0:
+            if self._last_ts_ns is None:
+                return None
+            return self._last_ts_ns, self._last_price
+        boundary = ts_ns - int(self.horizon_s * 1e9)
+        history = self._history
+        while len(history) >= 2 and history[1][0] <= boundary:
+            history.popleft()
+        if history and history[0][0] <= boundary:
+            return history[0]
+        return None
 
     @property
     def ready(self) -> bool:

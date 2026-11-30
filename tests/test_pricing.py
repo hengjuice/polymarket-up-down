@@ -53,6 +53,36 @@ def test_ewma_vol_recovers_known_sigma():
     assert vol.sigma == pytest.approx(SIGMA, rel=0.1)
 
 
+def test_horizon_returns_recover_vol_of_a_smoothed_series():
+    """Chainlink-like smoothing: observe a 5 s moving average of a random walk.
+
+    1 s returns of the smoothed series understate sigma (~sqrt(1/5) of it);
+    overlapping 30 s returns recover it.
+    """
+    rng = random.Random(11)
+    one_second = EwmaVol(halflife_s=7200)
+    horizon = EwmaVol(halflife_s=7200, horizon_s=30)
+    log_price, window, ts = math.log(60_000.0), [], 0
+    for _ in range(40_000):
+        ts += 1_000_000_000
+        log_price += SIGMA * rng.gauss(0.0, 1.0)
+        window = (window + [log_price])[-5:]
+        observed = math.exp(sum(window) / len(window))
+        one_second.update(ts, observed)
+        horizon.update(ts, observed)
+    assert one_second.sigma < 0.6 * SIGMA
+    assert horizon.sigma == pytest.approx(SIGMA, rel=0.15)
+
+
+def test_horizon_vol_needs_a_full_horizon_of_history():
+    vol = EwmaVol(horizon_s=30)
+    for t in range(30):
+        vol.update(t * 1_000_000_000, 100.0 + t)
+    assert not vol.ready  # newest sample is 29 s after the oldest
+    vol.update(30 * 1_000_000_000, 130.0)
+    assert vol.ready and vol.samples == 1
+
+
 def test_ewma_vol_ignores_sub_interval_updates():
     vol = EwmaVol(min_dt_s=1.0)
     vol.update(0, 100.0)

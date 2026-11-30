@@ -102,6 +102,7 @@ class MarketMeta(msgspec.Struct, frozen=True):
     twap_enabled: bool
     twap_lookback_s: int
     resolution_source: str
+    settle_rule: str  # "twap" | "point", read from the event's rules text
     ts_recv_ns: int
 
 
@@ -116,6 +117,38 @@ class Resolution(msgspec.Struct, frozen=True):
     up_price: float
     down_price: float
     ts_recv_ns: int
+
+
+class Prediction(msgspec.Struct, frozen=True):
+    """A model's P(UP) for one event at one moment, logged for calibration.
+
+    Both settlement hypotheses are priced side by side (``p_point`` and
+    ``p_twap``) so recorded resolutions can show which one the venue uses.
+    The market's own view is captured from the UP token's book at the same
+    moment, so the model can be scored against the market on identical events.
+    """
+
+    TABLE: ClassVar[str] = "predictions"
+
+    model: str  # model id, e.g. "lognormal-v1"
+    slug: str
+    series: str
+    asset: str
+    settle_rule: str  # rule from the event's text: "twap" | "point"
+    ts_recv_ns: int  # decision time (local clock)
+    tau_s: float  # seconds to the end of the window
+    strike: float  # Chainlink price at the window start
+    strike_ts_ns: int  # oracle timestamp of the tick used as the strike
+    spot: float  # latest Chainlink price
+    spot_ts_ns: int  # oracle timestamp of ``spot``
+    sigma: float  # log-vol per sqrt-second
+    twap_window_s: int
+    realized_avg: float  # mean oracle price inside the TWAP window so far (NaN before it)
+    p_point: float
+    p_twap: float
+    up_bid: float
+    up_ask: float
+    up_mid: float  # NaN unless both sides are quoted
 
 
 class FeedStatus(msgspec.Struct, frozen=True):
@@ -147,6 +180,7 @@ ALL_EVENT_TYPES: tuple[type, ...] = (
     BookEvent,
     MarketMeta,
     Resolution,
+    Prediction,
     FeedStatus,
     RawMessage,
 )

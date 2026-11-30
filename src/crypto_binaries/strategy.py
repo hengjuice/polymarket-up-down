@@ -1,0 +1,85 @@
+"""The interface every strategy is written against.
+
+A strategy never talks to an exchange, a clock or a file directly. It gets a
+``Context`` and uses only that: market data arrives through the bus, time and
+timers come from the context, and orders go through ``buy`` / ``sell`` /
+``cancel``. In a backtest the context is backed by the replay loop and the
+fill simulator; later, a live context will implement the same methods, so a
+strategy runs unchanged in both.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable
+
+from crypto_binaries.book import BookStore
+from crypto_binaries.bus import Bus
+from crypto_binaries.events import MarketMeta
+from crypto_binaries.replay import SimLoop
+from crypto_binaries.sim.exchange import SimExchange
+from crypto_binaries.sim.orders import BUY, SELL, TAKER, Order
+from crypto_binaries.sim.portfolio import Portfolio
+
+
+class Context:
+    def __init__(self, bus: Bus, loop: SimLoop, exchange: SimExchange, portfolio: Portfolio, books: BookStore) -> None:
+        self.bus = bus
+        self.books = books
+        self.exchange = exchange
+        self.portfolio = portfolio
+        self.markets: dict[str, MarketMeta] = {}
+        self.rejections: list[str] = []
+        self._loop = loop
+        bus.subscribe(self._on_meta, MarketMeta)
+
+    # ---- time
+    @property
+    def now_ns(self) -> int:
+        return self._loop.now_ns
+
+    def every(self, interval_s: float, fn: Callable[[int], None]) -> None:
+        self._loop.every(interval_s, fn)
+
+    def call_later(self, delay_s: float, fn: Callable[[int], None]) -> None:
+        self._loop.call_later(delay_s, fn)
+
+    # ---- market data
+    def best_bid(self, token: str) -> float:
+        book = self.books.books.get(token)
+        return book.best_bid() if book else math.nan
+
+    def best_ask(self, token: str) -> float:
+        book = self.books.books.get(token)
+        return book.best_ask() if book else math.nan
+
+    # ---- trading
+    def buy(self, token: str, price: float, size: float, kind: str = TAKER, tag: str = "") -> Order:
+        return self.exchange.submit(token, BUY, price, size, kind, tag=tag)
+
+    def sell(self, token: str, price: float, size: float, kind: str = TAKER, tag: str = "") -> Order | None:
+        """Sell shares you hold. Polymarket has no short selling: buy the other outcome instead."""
+        pending = sum(o.remaining for o in self.exchange.open_orders(token) if o.side == SELL)
+        available = self.portfolio.position(token) - pending
+        if size > available + 1e-9:
+            self.rejections.append(f"sell {size:.2f} of {token[:10]}... with only {available:.2f} available")
+            return None
+        return self.exchange.submit(token, SELL, price, size, kind, tag=tag)
+
+    def cancel(self, order_id: int) -> bool:
+        return self.exchange.cancel(order_id)
+
+    def position(self, token: str) -> float:
+        return self.portfolio.position(token)
+
+    def _on_meta(self, meta: MarketMeta) -> None:
+        self.markets[meta.slug] = meta
+
+
+class Strategy:
+    """Subclass and implement ``start``: subscribe to the bus and set timers there."""
+
+    name = "strategy"
+
+    def start(self, ctx: Context) -> None:
+        raise NotImplementedError

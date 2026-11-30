@@ -93,8 +93,15 @@ def parse_market_meta(
         twap_enabled=bool(cfg.get("twapEnabled", False)),
         twap_lookback_s=int(cfg.get("twapLookbackSeconds") or 0),
         resolution_source=str(m.get("resolutionSource") or event.get("resolutionSource") or ""),
+        settle_rule=settle_rule(str(m.get("description") or event.get("description") or "")),
         ts_recv_ns=ts_recv_ns,
     )
+
+
+def settle_rule(description: str) -> str:
+    """Classify an event's rules text as TWAP or point-price settlement."""
+    text = description.lower()
+    return "twap" if "twap" in text or "time-weighted" in text else "point"
 
 
 def parse_resolution(event: dict[str, Any], *, end_ns: int, ts_recv_ns: int) -> Resolution | None:
