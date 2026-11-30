@@ -71,9 +71,18 @@ startup is skipped rather than given a guessed strike.
 uv run cbin calibrate data
 ```
 
-The report scores four forecasters on the same rows: the model under each
-event's stated rule, the model under each hypothesis (point and TWAP), and the
-market mid. It breaks the scores down by time to expiry and adds a reliability
+Every model in `fairvalue.MODELS` is priced at the same instant, and the
+report compares them row for row (`--models lognormal-v1,lognormal-v2` picks a
+subset). For each model it scores the forecast under each event's stated rule
+and under each hypothesis (point and TWAP), alongside the market mid.
+
+| Model | Volatility estimate |
+|---|---|
+| `lognormal-v1` | EWMA of 1 s Chainlink returns, 300 s half-life. Overconfident, because the series is smoothed |
+| `lognormal-v2` | EWMA of overlapping 30 s Chainlink returns, 600 s half-life |
+
+Backfilled on the first 18-minute recording (8 events, all UP, so noise), v2
+cut the Brier score from 0.272 to 0.252 against 0.241 for the market mid. It breaks the scores down by time to expiry and adds a reliability
 table. Rows inside one event share a single outcome, so judge it by the number
 of resolved events (it warns below 50), not the number of rows.
 

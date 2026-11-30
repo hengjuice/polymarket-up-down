@@ -165,8 +165,8 @@ def calibrate(args: argparse.Namespace) -> None:
     root = Path(args.root)
     if not root.exists():
         raise SystemExit(f"{root} does not exist")
-    rows, counts = load_scored(root, model=args.model)
-    print(report(rows, counts))
+    models = [m.strip() for m in args.models.split(",") if m.strip()] if args.models else None
+    print(report(load_scored(root, models=models)))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -193,7 +193,8 @@ def main(argv: list[str] | None = None) -> None:
 
     cal = sub.add_parser("calibrate", help="score logged predictions against resolutions")
     cal.add_argument("root", nargs="?", default="data")
-    cal.add_argument("--model", default=None, help="only score this model id")
+    cal.add_argument("--models", default=None,
+                     help="comma-separated model ids to compare (default: every model in the log)")
 
     args = parser.parse_args(argv)
     logging.basicConfig(

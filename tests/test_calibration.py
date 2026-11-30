@@ -24,10 +24,11 @@ def test_reliability_bins():
     assert bins[0].freq == 0.5 and bins[1].freq == 1.0
 
 
-def _pred(slug, tau, p_point, p_twap, mid, rule="point"):
+def _pred(slug, tau, p_point, p_twap, mid, rule="point", model="lognormal-v1", ts=None):
     return Prediction(
-        model="lognormal-v1", slug=slug, series="btc-5m", asset="BTC", settle_rule=rule,
-        ts_recv_ns=1, tau_s=tau, strike=100.0, strike_ts_ns=1, spot=100.0, spot_ts_ns=1,
+        model=model, slug=slug, series="btc-5m", asset="BTC", settle_rule=rule,
+        ts_recv_ns=ts if ts is not None else int(1000 - tau), tau_s=tau, strike=100.0,
+        strike_ts_ns=1, spot=100.0, spot_ts_ns=1,
         sigma=0.0003, twap_window_s=60, realized_avg=math.nan, p_point=p_point, p_twap=p_twap,
         up_bid=mid - 0.01, up_ask=mid + 0.01, up_mid=mid,
     )
@@ -49,23 +50,44 @@ def test_end_to_end_report_from_recorded_files(tmp_path):
     sink.flush()
     sink.close()
 
-    rows, counts = load_scored(tmp_path)
-    assert {r.slug for r in rows} == {"a", "b"}
-    assert counts["unresolved_events"] == 1
-    b = next(r for r in rows if r.slug == "b")
-    assert (b.p_rule, b.y) == (0.20, 0.0)
+    loaded = load_scored(tmp_path)
+    assert {r.slug for r in loaded.rows} == {"a", "b"}
+    assert loaded.unresolved_events == 1 and loaded.models == ["lognormal-v1"]
+    b = next(r for r in loaded.rows if r.slug == "b")
+    assert (b.p["lognormal-v1"], b.p["lognormal-v1 point"], b.y) == (0.20, 0.40, 0.0)
 
-    text = report(rows, counts)
-    assert "Scored 3 predictions on 2 resolved events" in text
+    text = report(loaded)
+    assert "Scored 3 instants on 2 resolved events for models: lognormal-v1." in text
     assert "WARNING: only 2 events" in text
-    assert "model (rule)" in text and "market mid" in text
+    assert "market mid" in text and "lognormal-v1 twap" in text
     # Model beat the market on these rows, so skill must be positive.
-    model_line = next(line for line in text.splitlines() if line.strip().startswith("model (rule)"))
+    model_line = next(line for line in text.splitlines() if line.strip().startswith("lognormal-v1 "))
     assert "+" in model_line
 
 
-def test_report_with_nothing_to_score():
-    assert "Nothing to score yet" in report([], {})
+def test_models_compared_only_on_shared_instants(tmp_path):
+    bus = Bus()
+    sink = ParquetSink(tmp_path)
+    bus.subscribe(sink)
+    for model, p in (("lognormal-v1", 0.9), ("lognormal-v2", 0.7)):
+        bus.publish(_pred("a", 100, p, p, 0.6, model=model, ts=10))
+    bus.publish(_pred("a", 95, 0.9, 0.9, 0.6, model="lognormal-v1", ts=15))  # v2 missing here
+    bus.publish(Resolution(slug="a", condition_id="x", end_ns=0, up_price=1.0, down_price=0.0, ts_recv_ns=1))
+    sink.flush()
+    sink.close()
+
+    both = load_scored(tmp_path)
+    assert both.models == ["lognormal-v1", "lognormal-v2"]
+    assert len(both.rows) == 1 and both.unmatched_instants == 1
+    assert both.rows[0].p["lognormal-v1"] == 0.9 and both.rows[0].p["lognormal-v2"] == 0.7
+    assert "lognormal-v2" in report(both)
+
+    v1 = load_scored(tmp_path, models=["lognormal-v1"])
+    assert len(v1.rows) == 2 and v1.unmatched_instants == 0
+
+
+def test_report_with_nothing_to_score(tmp_path):
+    assert "Nothing to score yet" in report(load_scored(tmp_path))
 
 
 def test_reader_unifies_schemas_and_skips_open_files(tmp_path):
