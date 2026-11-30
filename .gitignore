@@ -221,3 +221,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# crypto-binaries: recorded market data
+data/
+*.parquet
+!tests/fixtures/*.parquet
