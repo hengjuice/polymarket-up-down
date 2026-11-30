@@ -80,6 +80,7 @@ class EwmaVol:
         self._last_ts_ns: int | None = None
         self._last_price = 0.0
         self._var: float | None = None
+        self.samples = 0  # number of returns folded into the estimate
 
     def update(self, ts_ns: int, price: float) -> None:
         if price <= 0.0:
@@ -97,6 +98,7 @@ class EwmaVol:
         else:
             decay = 0.5 ** (dt / self.halflife_s)
             self._var = decay * self._var + (1.0 - decay) * rate
+        self.samples += 1
         self._last_ts_ns, self._last_price = ts_ns, price
 
     @property
