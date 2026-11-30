@@ -1,4 +1,4 @@
-"""Command line: ``cbin record``, ``cbin inspect`` and ``cbin calibrate``."""
+"""Command line: ``cbin record``, ``cbin inspect``, ``cbin calibrate`` and ``cbin backtest``."""
 
 from __future__ import annotations
 
@@ -169,6 +169,37 @@ def calibrate(args: argparse.Namespace) -> None:
     print(report(load_scored(root, models=models)))
 
 
+def backtest(args: argparse.Namespace) -> None:
+    from crypto_binaries.backtest import BacktestConfig, format_report, run_backtest
+    from crypto_binaries.sim import QUEUE_MODES, FeeModel
+    from crypto_binaries.strategies import STRATEGIES, FairValueTakerConfig
+
+    root = Path(args.root)
+    if not root.exists():
+        raise SystemExit(f"{root} does not exist")
+    latencies = [float(x) for x in args.latency_ms.split(",") if x.strip()]
+    queues = [q.strip() for q in args.queue.split(",") if q.strip()]
+    bad = sorted(set(queues) - set(QUEUE_MODES))
+    if bad:
+        raise SystemExit(f"unknown queue mode {bad}; choose from {list(QUEUE_MODES)}")
+    series = tuple(s.strip() for s in args.series.split(",") if s.strip())
+    fees = FeeModel(enabled=not args.no_fees, maker_rebates=args.maker_rebates)
+
+    results = []
+    for latency in latencies:
+        for queue in queues:
+            strategy = STRATEGIES[args.strategy](
+                config=FairValueTakerConfig(model=args.model, min_edge=args.min_edge, stake=args.stake)
+            )
+            cfg = BacktestConfig(
+                root=root, series=series, latency_ms=latency, queue=queue,
+                start_cash=args.cash, fees=fees,
+            )
+            log.info("running %s with %g ms delay, %s queue ...", args.strategy, latency, queue)
+            results.append(run_backtest(strategy, cfg))
+    print(format_report(results))
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="cbin", description=__doc__)
     parser.add_argument("-v", "--verbose", action="store_true")
@@ -196,6 +227,21 @@ def main(argv: list[str] | None = None) -> None:
     cal.add_argument("--models", default=None,
                      help="comma-separated model ids to compare (default: every model in the log)")
 
+    bt = sub.add_parser("backtest", help="replay a recording through a strategy and the fill simulator")
+    bt.add_argument("root", nargs="?", default="data")
+    bt.add_argument("--series", default="btc-5m", help="comma-separated series to replay")
+    bt.add_argument("--strategy", default="fair-value-taker", choices=["fair-value-taker"])
+    bt.add_argument("--model", default="lognormal-v2", help="fair-value model id")
+    bt.add_argument("--min-edge", type=float, default=0.03, help="minimum edge in $ per share after fees")
+    bt.add_argument("--stake", type=float, default=50.0, help="$ per event")
+    bt.add_argument("--latency-ms", default="150",
+                    help="order delay in ms; comma-separated values run one backtest each, e.g. 0,150,500")
+    bt.add_argument("--queue", default="conservative",
+                    help="maker queue model: conservative, optimistic, or both comma-separated")
+    bt.add_argument("--cash", type=float, default=1000.0, help="starting cash in $")
+    bt.add_argument("--no-fees", action="store_true", help="turn trading fees off")
+    bt.add_argument("--maker-rebates", action="store_true", help="credit maker rebates (optimistic)")
+
     args = parser.parse_args(argv)
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,
@@ -212,6 +258,8 @@ def main(argv: list[str] | None = None) -> None:
         inspect(args)
     elif args.command == "calibrate":
         calibrate(args)
+    elif args.command == "backtest":
+        backtest(args)
 
 
 if __name__ == "__main__":
