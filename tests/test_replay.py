@@ -49,6 +49,17 @@ def test_series_filter_keeps_only_that_series_data(tmp_path):
     assert [e.slug for e in events if isinstance(e, Resolution)] == ["btc-updown-5m-1000"]
 
 
+def test_up_book_only_drops_down_token_books(tmp_path):
+    _record(tmp_path, [
+        meta(ts=1),
+        book("UP", "ask", 0.6, 10, 2), book("DOWN", "ask", 0.4, 10, 2),
+        trade("DOWN", 0.4, 1, 3),
+    ])
+    events = [ev for _, _, ev in load_stream(tmp_path, StreamFilter(up_book_only=True))]
+    assert [e.asset_id for e in events if isinstance(e, BookEvent)] == ["UP"]
+    assert [e.asset for e in events if isinstance(e, Trade)] == ["DOWN"]  # trades are untouched
+
+
 def test_time_window_and_old_files_without_new_columns(tmp_path):
     _record(tmp_path, [tick("BTC", float(i), i * S) for i in range(10)])
     old = meta(ts=2 * S)

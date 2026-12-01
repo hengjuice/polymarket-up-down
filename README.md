@@ -27,6 +27,10 @@ Install [uv](https://docs.astral.sh/uv/), then:
 uv sync                    # install
 uv run pytest              # run the tests
 
+# once: the Chainlink feed needs credentials (see "Credentials" below)
+Copy-Item .env.example .env   # then add your Chainlink key to .env
+uv run --with py-clob-client python scripts/get_clob_creds.py
+
 uv run cbin record --series btc-5m,eth-5m --feeds chainlink,coinbase,hyperliquid   # leave running for hours
 uv run cbin inspect data   # what has been recorded
 uv run cbin calibrate data # how good is the model?
@@ -35,6 +39,18 @@ uv run cbin backtest data  # would a strategy make money?
 
 Results only mean something after about **50 resolved markets** (4 hours or
 more of recording).
+
+### Credentials
+
+Polymarket serves Chainlink prices through its PolyBolt feed, which needs two
+things in `.env` (never committed):
+
+- **Chainlink Data Streams key**: create Data Streams credentials in the
+  Chainlink app and use the value labelled *Username* as `CHAINLINK_API_KEY`.
+- **Polymarket CLOB API credentials**: `scripts/get_clob_creds.py` creates
+  them and writes them to `.env`. With `POLYMARKET_PRIVATE_KEY` empty it uses
+  a new key holding no funds. (The *Relayer API keys* in Polymarket's settings
+  are a different kind of key and do not work here.)
 
 ## How it works
 
@@ -56,6 +72,12 @@ have been filled at, after delay, queue position and fees.
 | `cbin record` | Streams live data to `data/` until stopped. `--series btc-5m,eth-15m` picks markets; `--feeds` picks price feeds |
 | `cbin inspect` | Counts what is in a recording |
 | `cbin calibrate` | Scores the model's predictions against outcomes and against the market's own prices |
+| `cbin reprice` | Re-runs the models over a recording into a new folder, so new models can be graded on old data |
+| `cbin import markets` | Downloads every past market since Dec 2025 with its outcome and official strike and final price into `history/` |
+| `cbin import binance` | Downloads Binance's free 1-second prices into `history/` |
+| `cbin proxy-check` | Scores Binance-based stand-ins for Chainlink against the official strike and final prices |
+| `cbin import trades` | Downloads every Polymarket trade of imported markets (`--every 16` samples 1 market in 16) |
+| `cbin grade-history` | Grades the model over imported history against the market's own trade prices |
 | `cbin backtest` | Replays a recording through a strategy. `--latency-ms 0,150,500` compares order delays |
 
 Every option is listed by `uv run cbin <command> --help`.
@@ -64,9 +86,8 @@ Every option is listed by `uv run cbin <command> --help`.
 
 | | |
 |---|---|
-| **Data** | Recording works: Chainlink, Polymarket order books, three exchanges, outcomes |
-| **Model** | About 9% worse than the market's own prices (77 markets), mostly in the last minute |
-| **Why** | The models assume the strike is a single price; it is a 60-second average (matched 68 of 69 markets) |
+| **Data** | Recording works, including Chainlink's own 60-second average (via PolyBolt). Recordings from 2026-11-30 13:49 to 2026-12-01 have no Chainlink prices (feed moved) |
+| **Model** | v3 uses the real strike (a 60-second average) and is 4% behind the market overall, down from 12%; in the last 30 seconds it beats the market (78 markets) |
 | **Backtests** | Work. Order speed matters: the same trades made $107 with no delay and $20 with 500 ms |
 
 ## Next steps
@@ -74,7 +95,8 @@ Every option is listed by `uv run cbin <command> --help`.
 - [x] Recorder
 - [x] Model grading (calibration)
 - [x] Replay engine and fill simulator
-- [ ] Model v3: price the real settlement rule
+- [x] Model v3: price the real settlement rule
+- [x] Move the Chainlink feed to PolyBolt
 - [ ] Model v4: use faster exchange feeds to anticipate Chainlink
 - [ ] Strategy, then live paper trading
 - [ ] More markets (ETH, SOL, XRP, 15-minute, Kalshi)

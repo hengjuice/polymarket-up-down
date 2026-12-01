@@ -226,3 +226,5 @@ __marimo__/
 data/
 *.parquet
 !tests/fixtures/*.parquet
+/history/
+/data-repriced/

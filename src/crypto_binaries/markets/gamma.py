@@ -118,6 +118,7 @@ def parse_resolution(event: dict[str, Any], *, end_ns: int, ts_recv_ns: int) -> 
         return None
     outcomes = [str(o).strip().lower() for o in _json_list(m.get("outcomes"))]
     up_i = outcomes.index("up") if "up" in outcomes else 0
+    official = event.get("eventMetadata") or {}
     return Resolution(
         slug=str(event.get("slug") or ""),
         condition_id=str(m.get("conditionId") or ""),
@@ -125,6 +126,8 @@ def parse_resolution(event: dict[str, Any], *, end_ns: int, ts_recv_ns: int) -> 
         up_price=prices[up_i],
         down_price=prices[1 - up_i],
         ts_recv_ns=ts_recv_ns,
+        price_to_beat=_float(official.get("priceToBeat")),
+        final_price=_float(official.get("finalPrice")),
     )
 
 

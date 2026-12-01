@@ -40,6 +40,16 @@ def arrow_schema(cls: type) -> pa.Schema:
     return pa.schema(fields)
 
 
+def write_events(path: Path, cls: type, events: list[Any]) -> None:
+    """Write events of one type to a single Parquet file, atomically (temp file, then rename)."""
+    schema = arrow_schema(cls)
+    table = pa.Table.from_pydict({n: [getattr(e, n) for e in events] for n in schema.names}, schema=schema)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    pq.write_table(table, tmp, compression="zstd")
+    tmp.replace(path)
+
+
 class ParquetSink:
     def __init__(self, root: Path, *, flush_s: float = 2.0, rotate_s: int = 300) -> None:
         self.root = Path(root)

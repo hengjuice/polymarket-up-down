@@ -1,11 +1,11 @@
-"""Feed parsers against payloads captured from the live venues on 2026-11-28."""
+"""Feed parsers against payloads captured from the live venues."""
 
 import json
 import math
 
 from crypto_binaries.events import BookEvent, PriceTick, RawMessage, Trade
 from crypto_binaries.feeds.binance import parse_binance
-from crypto_binaries.feeds.chainlink import parse_chainlink
+from crypto_binaries.feeds.chainlink import ChainlinkFeed, parse_polybolt
 from crypto_binaries.feeds.coinbase import parse_coinbase
 from crypto_binaries.feeds.hyperliquid import parse_hyperliquid
 from crypto_binaries.feeds.polymarket import parse_polymarket
@@ -16,26 +16,106 @@ DOWN = "342097189614177692339922162400427530285542126815336642775585167925229483
 MARKET = "0x7da72bf32e9d630ab1acf51cfdfc487b5b4ab2dfaa737a3937c608bac2b80af5"
 
 
-def test_chainlink_update_kept_for_wanted_symbol_only():
-    symbols = {"btc/usd": "BTC"}
-    btc = {
-        "connection_id": "x",
-        "payload": {"full_accuracy_value": "59959531921260230000000", "symbol": "btc/usd",
-                    "timestamp": 1795833458000, "value": 59959.53192126023},
-        "timestamp": 1795833458953,
-        "topic": "crypto_prices_chainlink",
-        "type": "update",
-    }
-    hype = json.loads(json.dumps(btc))
-    hype["payload"]["symbol"] = "hype/usd"
+def test_polybolt_spot_and_twap_updates():
+    """PolyBolt messages captured on 2026-12-01."""
+    symbols = {"btcusd": "BTC", "ethusd": "ETH"}
+    spot = {"v": 1, "channel": "price.crypto", "seq": 4, "ts": 1796107708000,
+            "payload": {"full_accuracy_value": "60396.5989264975", "source": "chainlink", "symbol": "btcusd",
+                        "timestamp": 1796107708000, "value": 60396.5989264975}}
+    twap = {"v": 1, "channel": "price.crypto.twap", "seq": 2, "ts": 1796107708000,
+            "payload": {"full_accuracy_value": "60371.3810255503", "source": "chainlink", "symbol": "btcusd",
+                        "timestamp": 1796107708000, "value": 60371.3810255503, "window_seconds": 60}}
+    (a,) = parse_polybolt(spot, symbols, TS)
+    assert a == PriceTick(venue="chainlink", kind="oracle", asset="BTC",
+                          ts_exch_ns=1796107708000 * 1_000_000, ts_recv_ns=TS, price=60396.5989264975)
+    (b,) = parse_polybolt(twap, symbols, TS)
+    assert (b.venue, b.kind, b.asset, b.price) == ("chainlink-twap", "twap", "BTC", 60371.3810255503)
 
-    (tick,) = parse_chainlink(btc, symbols, TS)
-    assert tick == PriceTick(venue="chainlink", kind="oracle", asset="BTC",
-                             ts_exch_ns=1795833458000 * 1_000_000, ts_recv_ns=TS,
-                             price=59959.53192126023)
-    assert parse_chainlink(hype, symbols, TS) == []
-    assert parse_chainlink({"topic": "crypto_prices", "type": "update", "payload": btc["payload"]},
-                           symbols, TS) == []
+    other = json.loads(json.dumps(spot))
+    other["payload"]["symbol"] = "solusd"
+    assert parse_polybolt(other, symbols, TS) == []  # not subscribed
+    fallback = json.loads(json.dumps(spot))
+    fallback["payload"]["source"] = "pyth"
+    assert parse_polybolt(fallback, symbols, TS)[0].venue == "pyth"  # never mixed into chainlink
+
+
+def test_polybolt_acks_snapshots_and_errors():
+    import pytest
+
+    symbols = {"btcusd": "BTC"}
+    assert parse_polybolt({"op": "authed", "rid": "a1"}, symbols, TS) == []
+    assert parse_polybolt({"op": "subscribed", "channel": "price.crypto", "provider": "chainlink"}, symbols, TS) == []
+    snapshot = {"v": 1, "channel": "price.crypto", "seq": 1, "ts": 1, "snapshot": True,
+                "payload": {"data": [{"full_accuracy_value": "1", "timestamp": 1, "value": 1.0}]}}
+    assert parse_polybolt(snapshot, symbols, TS) == []
+    with pytest.raises(ConnectionError, match="chainlink_key_required"):
+        parse_polybolt({"op": "error", "code": "chainlink_key_required", "status": 4010,
+                        "channel": "price.crypto"}, symbols, TS)
+
+
+class _FakeSocket:
+    def __init__(self, replies):
+        self.sent, self.replies = [], list(replies)
+
+    async def send(self, frame):
+        self.sent.append(json.loads(frame))
+
+    async def recv(self):
+        return json.dumps(self.replies.pop(0))
+
+
+def _feed():
+    from crypto_binaries.bus import Bus
+    from crypto_binaries.credentials import PolyBoltCredentials
+
+    creds = PolyBoltCredentials("k", "s", "p", "c")
+    return ChainlinkFeed(Bus(), ["BTC", "ETH"], credentials=creds)
+
+
+def test_polybolt_handshake_signs_in_then_subscribes():
+    import asyncio
+
+    ws = _FakeSocket([{"op": "pong"}, {"op": "authed", "rid": "a1"}])
+    asyncio.run(_feed().handshake(ws))
+    auth, sub = ws.sent
+    assert auth["op"] == "auth" and auth["chainlink_api_key"] == "c"
+    assert auth["auth"] == {"apiKey": "k", "secret": "s", "passphrase": "p"}
+    assert sub["op"] == "subscribe"
+    assert {(s["channel"], s["filter"]["symbol"]) for s in sub["subscriptions"]} == {
+        ("price.crypto", "btcusd"), ("price.crypto.twap", "btcusd"),
+        ("price.crypto", "ethusd"), ("price.crypto.twap", "ethusd"),
+    }
+    assert all(s["filter"]["provider"] == "chainlink" for s in sub["subscriptions"])
+
+
+def test_polybolt_refused_sign_in_raises_without_subscribing():
+    import asyncio
+
+    import pytest
+
+    ws = _FakeSocket([{"op": "error", "code": "auth_invalid", "rid": "a1"}])
+    with pytest.raises(ConnectionError, match="auth_invalid"):
+        asyncio.run(_feed().handshake(ws))
+    assert [m["op"] for m in ws.sent] == ["auth"]
+
+
+def test_credentials_from_dotenv(tmp_path, monkeypatch):
+    import pytest
+
+    from crypto_binaries.credentials import MissingCredentials, PolyBoltCredentials, load_dotenv
+
+    for name in PolyBoltCredentials.NAMES:
+        monkeypatch.delenv(name, raising=False)
+    env = tmp_path / ".env"
+    env.write_text("# comment\nPOLYMARKET_API_KEY=k\nPOLYMARKET_API_SECRET='s'\nPOLYMARKET_API_PASSPHRASE=p\n"
+                   "CHAINLINK_API_KEY=\n", encoding="utf-8")
+    loaded = load_dotenv(env)
+    assert sorted(loaded) == ["POLYMARKET_API_KEY", "POLYMARKET_API_PASSPHRASE", "POLYMARKET_API_SECRET"]
+    with pytest.raises(MissingCredentials, match="CHAINLINK_API_KEY"):
+        PolyBoltCredentials.from_env()
+    monkeypatch.setenv("CHAINLINK_API_KEY", "c")
+    creds = PolyBoltCredentials.from_env()
+    assert creds.api_secret == "s" and "s" not in repr(creds).replace("Credentials", "")
 
 
 def test_polymarket_price_change_produces_delta_rows():

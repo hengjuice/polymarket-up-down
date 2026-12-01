@@ -4,7 +4,7 @@ It exists to exercise the replay engine and fill simulator end to end, and as
 a baseline for the real strategy work (roadmap step 3). Rules:
 
 - Every ``check_every_s``, price each running event with one fair-value model
-  (``lognormal-v2`` by default), using the settlement rule stated in the
+  (``lognormal-v3`` by default), using the settlement rule stated in the
   event's text.
 - For each side, edge = model probability - best ask - taker fee per share.
 - If the better side's edge is at least ``min_edge``, send one taker order for
@@ -25,7 +25,7 @@ from crypto_binaries.strategy import Context, Strategy
 
 @dataclass
 class FairValueTakerConfig:
-    model: str = "lognormal-v2"
+    model: str = "lognormal-v3"
     min_edge: float = 0.03  # dollars per share, after fees
     stake: float = 50.0  # dollars per event
     min_tau_s: float = 10.0  # do not trade in the last seconds of a window

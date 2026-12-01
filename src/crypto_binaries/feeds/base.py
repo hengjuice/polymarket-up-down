@@ -59,6 +59,11 @@ class WsFeed(abc.ABC):
     def parse(self, msg: Any, ts_recv_ns: int) -> list[Any]:
         """Decoded JSON message -> normalized events. Must not do I/O."""
 
+    async def handshake(self, ws: Any) -> None:
+        """Run right after connecting. Default: send the subscribe frames."""
+        for frame in self.subscribe_messages():
+            await ws.send(frame)
+
     # ---- lifecycle ------------------------------------------------------
 
     async def run(self, stop: asyncio.Event) -> None:
@@ -93,8 +98,7 @@ class WsFeed(abc.ABC):
             close_timeout=2,
             max_size=None,
         ) as ws:
-            for frame in self.subscribe_messages():
-                await ws.send(frame)
+            await self.handshake(ws)
             self.connects += 1
             self.last_msg_ns = time.time_ns()
             self._status("connected")

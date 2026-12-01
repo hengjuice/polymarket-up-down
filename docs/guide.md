@@ -4,6 +4,7 @@ Reference details behind the [README](../README.md).
 
 - [Feeds](#feeds)
 - [Files in data/](#files-in-data)
+- [Historical data](#historical-data)
 - [Reading the calibration report](#reading-the-calibration-report)
 - [Reading the backtest report](#reading-the-backtest-report)
 - [Writing a strategy](#writing-a-strategy)
@@ -15,7 +16,7 @@ Reference details behind the [README](../README.md).
 
 | Feed | Gives | Rate | Why |
 |---|---|---|---|
-| `chainlink` | The settlement price, about once a second | ~1/s per asset | Decides every market |
+| `chainlink` | The Chainlink price and Chainlink's own 60-second average (`chainlink-twap` in `data/`), via Polymarket's PolyBolt feed; needs credentials | ~1/s each, per asset | Decides every market |
 | Polymarket (always on) | Full order book and trades per token | ~1,500 rows/s | Where trading happens |
 | `binance` | Perpetual futures best bid/ask and trades | ~450 rows/s | Usually moves first; the heaviest feed |
 | `coinbase` | Spot price and trades | ~8/s | Likely part of Chainlink's average |
@@ -36,10 +37,64 @@ every 5 minutes. Open them with pandas, polars or DuckDB.
 | `trades` | Trade on any venue |
 | `book` | Polymarket order-book change (a snapshot is a `clear` row followed by `level` rows) |
 | `markets` | Market discovered: window, fees, settlement rule |
-| `resolutions` | Outcome, usually 2 to 6 minutes after the window ends |
+| `resolutions` | Outcome, usually 2 to 6 minutes after the window ends, with the official strike and final price when Polymarket publishes them |
 | `predictions` | Model prediction for one market at one moment |
 | `feed_status` | Feed connect, disconnect or stall |
 | `raw` | Venue message not parsed yet, kept as-is |
+
+## Historical data
+
+Live recordings start when the recorder starts. For longer history, importers
+fill a separate folder (`history/`) in the same format, so the other commands
+work on it too.
+
+```powershell
+uv run cbin import markets --series btc-5m,eth-5m --since 2025-12-01
+uv run cbin inspect history
+```
+
+`import markets` fetches every closed market from Polymarket's Gamma API (the
+series start on 2025-12-18), with its outcome and, for most markets, the
+official strike and final price. It works month by month: finished months
+already on disk are skipped, so rerunning it only fetches what is new. Gaps in
+coverage are real: Polymarket occasionally runs no markets for a few hours.
+
+Chainlink's own price history is not free, so Binance's 1-second prices stand
+in for it:
+
+```powershell
+uv run cbin import binance --symbols BTCUSDT --since 2026-02-01
+uv run cbin proxy-check history --series btc-5m
+```
+
+`import binance` downloads Binance's public archive (data.binance.vision),
+checking every file against Binance's published checksum. `proxy-check`
+rebuilds each market's strike and final price from Binance, following that
+market's rule, and compares them with the official values. It tries Binance's
+plain close and averages over the last few seconds, each shifted by up to 2
+seconds, and reports how often each one gets the outcome right.
+
+To grade the model over the imported year, add Polymarket's trades (the
+market's own price at each moment) and run the grader:
+
+```powershell
+uv run cbin import trades --series btc-5m --since 2026-02-01 --every 16
+uv run cbin grade-history history --series btc-5m
+```
+
+`import trades` fetches every trade of each imported market from Polymarket's
+Data API. A 5-minute market has 1,000–4,000 trades and the API serves about
+1.5 markets a second, so `--every 16` (1 market in 16, about 4,400 markets for
+Feb–Nov) keeps it under an hour and is plenty for grading. `grade-history` prices every graded market every 10 s from 290 s to
+10 s before the end with v3's formula, using the official strike and Binance's
+5 s average scaled to match that strike at the window start. It compares the
+model with the last trade price (ignored if older than 30 s) against the
+official outcome, overall, by time left, by settlement rule and by month.
+Close calls (official move under 2 bp) are shown separately, because the
+Binance stand-in decides about 1 in 10 of them the wrong way.
+
+Order books cannot be imported (nobody publishes them after the fact), so
+trading backtests on imported history can only be approximate.
 
 ## Reading the calibration report
 
@@ -56,10 +111,19 @@ every 5 minutes. Open them with pandas, polars or DuckDB.
 Rows within one market share a single outcome, so judge it by the number of
 markets (it warns below 50), not rows.
 
-| Model | Volatility estimate |
-|---|---|
-| `lognormal-v1` | From 1-second Chainlink moves |
-| `lognormal-v2` | From 30-second moves (Chainlink is smoothed, so 1-second moves understate it) |
+| Model | Volatility estimate | Strike |
+|---|---|---|
+| `lognormal-v1` | From 1-second Chainlink moves | Price at the start |
+| `lognormal-v2` | From 30-second moves (Chainlink is smoothed, so 1-second moves understate it) | Price at the start |
+| `lognormal-v3` | Same as v2 | 60 s average before the start, as TWAP markets settle |
+
+New models only get logged live from the moment they exist. To grade one on
+older recordings, reprice them into a separate folder and calibrate that:
+
+```powershell
+uv run cbin reprice data --out data-repriced
+uv run cbin calibrate data-repriced
+```
 
 ## Reading the backtest report
 
@@ -116,7 +180,15 @@ is cheap by at least `--min-edge` after fees, and holds to the end.
 | 2026-11-30 | Fee rates differ by asset: 0.05 for BTC, 0.01 for ETH |
 | 2026-11-30 | Order delay matters: the same trades made $107 (0 ms), $35 (150 ms), $20 (500 ms) over 10 markets |
 | 2026-12-01 | Settlement compares a 60 s average at the end with a 60 s average before the start (68 of 69 markets; point prices 65) |
-| 2026-12-01 | Both models trail the market by ~9% Brier over 77 markets, mostly in the last minute |
+| 2026-12-01 | v1 and v2 trail the market by ~9–13% Brier, mostly in the last minute |
+| 2026-12-01 | v3 (60 s average strike) trails the market by 4% overall and beats it in the last 30 s (Brier 0.086 vs 0.094); its probabilities are well calibrated (98% predictions came true 98% of the time). 78 markets |
+| 2026-12-01 | The remaining gap is early in the window (2–5 minutes left), where the market seems to know more: the case for using faster exchange feeds |
+| 2026-11-30 | Polymarket moved price feeds from RTDS to PolyBolt, which needs CLOB API credentials and a Chainlink Data Streams key. Recordings from about 13:49 UTC until the feed moved on 2026-12-01 have no Chainlink prices |
+| 2026-12-01 | PolyBolt also streams Chainlink's own 60-second average, the exact number TWAP markets settle on; it is now recorded as `chainlink-twap` |
+| 2026-12-01 | v3's strike, averaged from 1-second prices, matched Chainlink's own 60-second average at the window start to within 0.11 basis points (BTC) and 0.01 (ETH) |
+| 2026-12-01 | Binance as a Chainlink stand-in (Feb–Nov 2026, 71,286 BTC 5-minute markets with official prices): Binance's 1-second close averaged over 3–5 s gets the outcome right on 97.6% of TWAP markets and 96.9% of point markets, but only about 90% and 87% of close calls (official move under 2 bp). The median error in (final − strike) is 0.22 bp (TWAP) and 0.39 bp (point). Binance (USDT) sits 7–9 bp above Chainlink (USD), which cancels out in the outcome |
+| 2026-12-01 | Year-long grade (`grade-history`, 4,444 BTC 5-minute markets Feb–Nov, 1 in 16, 128k moments): v3's formula with the Binance stand-in is 4.1% worse than the market's last trade overall, the same gap as live v3 against the order-book mid. Away from close calls it is nearly level (−0.8%); with 2–5 minutes left −1.7%. It falls far behind in the last minute (−19% to −49%), where the stand-in's small errors decide the outcome, so that part says more about Binance than about the model (live v3 with real Chainlink beat the market there). Stable month to month (−1.4% to −8.9%) |
+| 2026-12-01 | Imported history: 95,569 BTC 5-minute markets from 2025-12-18 to 2026-12-01 (95% of windows; the rest never ran). Gamma's rules text marks markets from 2026-08-07 as TWAP and earlier ones as point-price. Official strike and final prices exist from 2026-02-19 (71,375 markets) and agree with every outcome |
 
 Still open: the exact fee formula, whether volatility is still underestimated
 after fixing the rule, and this computer's clock accuracy (keep Windows Time on).

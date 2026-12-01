@@ -1,3 +1,5 @@
+import math
+
 import pytest
 
 from crypto_binaries.markets import SeriesSpec
@@ -77,3 +79,9 @@ def test_parse_resolution_only_when_final():
     assert parse_resolution(_event(closed=True), end_ns=0, ts_recv_ns=1) is None  # still 0.5/0.5
     res = parse_resolution(_event(closed=True, outcomePrices='["0", "1"]'), end_ns=5, ts_recv_ns=1)
     assert (res.up_price, res.down_price, res.end_ns) == (0.0, 1.0, 5)
+    assert math.isnan(res.price_to_beat) and math.isnan(res.final_price)  # no eventMetadata
+
+    official = {**_event(closed=True, outcomePrices='["0", "1"]'),
+                "eventMetadata": {"finalPrice": 59905.754, "priceToBeat": 59964.537}}
+    res = parse_resolution(official, end_ns=5, ts_recv_ns=1)
+    assert (res.price_to_beat, res.final_price) == (59964.537, 59905.754)

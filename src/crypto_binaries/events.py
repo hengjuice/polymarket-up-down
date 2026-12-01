@@ -117,6 +117,9 @@ class Resolution(msgspec.Struct, frozen=True):
     up_price: float
     down_price: float
     ts_recv_ns: int
+    # Official settlement values from Gamma's eventMetadata (NaN when absent).
+    price_to_beat: float = NAN  # the strike
+    final_price: float = NAN
 
 
 class Prediction(msgspec.Struct, frozen=True):

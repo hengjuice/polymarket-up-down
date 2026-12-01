@@ -105,11 +105,41 @@ def test_every_model_priced_at_the_same_instant_with_its_own_vol():
     _feed_path(bus, START // S + 1, START // S + 60)
 
     preds = predictor.predict(START + 90 * S)
-    assert sorted(p.model for p in preds) == ["lognormal-v1", "lognormal-v2"]
-    v1, v2 = sorted(preds, key=lambda p: p.model)
+    assert sorted(p.model for p in preds) == ["lognormal-v1", "lognormal-v2", "lognormal-v3"]
+    v1, v2, v3 = sorted(preds, key=lambda p: p.model)
     assert v1.ts_recv_ns == v2.ts_recv_ns and v1.strike == v2.strike and v1.spot == v2.spot
     # The zig-zag path mean-reverts every second: big 1 s returns, tiny 30 s returns.
     assert v2.sigma < v1.sigma
+    # On a point-rule market v3 keeps the point strike, so it matches v2 exactly.
+    assert (v3.strike, v3.p_point, v3.p_twap) == (v2.strike, v2.p_point, v2.p_twap)
+
+
+def test_v3_uses_the_60s_average_before_the_start_on_twap_markets():
+    v3 = next(m for m in MODELS if m.id == "lognormal-v3")
+    bus, _, predictor = _setup(models=(MODELS[1], v3))
+    bus.publish(_meta(rule="twap"))
+    for t in range(START // S - 120, START // S - 60):
+        bus.publish(_tick(t * S, 59_000.0 + (t % 2)))  # older history: not in the average
+    for t in range(START // S - 60, START // S):
+        bus.publish(_tick(t * S, 60_000.0 + (t % 2) * 20))  # alternates 60,000 / 60,020
+    bus.publish(_tick(START, 60_100.0))  # tick at the start is included
+    for t in range(START // S + 1, START // S + 90):
+        bus.publish(_tick(t * S, 60_050.0 + (t % 2)))
+
+    preds = {p.model: p for p in predictor.predict(START + 100 * S)}
+    window = [60_000.0 + (t % 2) * 20 for t in range(START // S - 60, START // S)] + [60_100.0]
+    assert preds["lognormal-v3"].strike == pytest.approx(sum(window) / len(window))
+    assert preds["lognormal-v3"].strike_ts_ns == START
+    assert preds["lognormal-v2"].strike == 60_100.0  # point strike: the first tick at the start
+
+
+def test_v3_skips_a_market_without_a_full_minute_before_the_start():
+    v3 = next(m for m in MODELS if m.id == "lognormal-v3")
+    bus, _, predictor = _setup(models=(MODELS[0], v3))
+    bus.publish(_meta(rule="twap"))
+    for t in range(START // S - 20, START // S + 80):  # only 20 s of history before the start
+        bus.publish(_tick(t * S, 60_000.0 + (t % 2)))
+    assert [p.model for p in predictor.predict(START + 85 * S)] == ["lognormal-v1"]
 
 
 def test_model_waits_for_its_own_warmup():
