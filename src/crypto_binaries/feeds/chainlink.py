@@ -12,6 +12,13 @@ so we subscribe to everything and filter here.
 Update payload: ``{"symbol": "btc/usd", "timestamp": <ms>, "value": <float>,
 "full_accuracy_value": "<int string>"}``. ``timestamp`` is the oracle
 observation time and becomes ``ts_exch_ns``.
+
+**This feed stopped working on 2026-11-30.** RTDS now answers every price
+subscription with ``statusCode 400``: "Price topics moved to PolyBolt
+(wss://ws-live-v2.polymarket.com/ws)". PolyBolt requires Polymarket CLOB API
+credentials, plus a Chainlink Data Streams key for Chainlink prices; see
+https://docs.polymarket.com/migrate/rtds-to-polybolt. The rejection is now
+logged as an error instead of being ignored.
 """
 
 from __future__ import annotations
@@ -54,6 +61,12 @@ class ChainlinkFeed(WsFeed):
 
 
 def parse_chainlink(msg: Any, symbols: dict[str, str], ts_recv_ns: int) -> list[PriceTick]:
+    if isinstance(msg, dict) and int(msg.get("statusCode") or 0) >= 400:
+        # The server refused the subscription. Raising makes the feed log it as
+        # an error instead of silently waiting for data that will never come.
+        body = msg.get("body") or {}
+        detail = body.get("message") if isinstance(body, dict) else body
+        raise ConnectionError(f"server rejected the subscription ({msg['statusCode']}): {detail}")
     if not isinstance(msg, dict) or msg.get("topic") != TOPIC:
         return []
     payload = msg.get("payload") or {}

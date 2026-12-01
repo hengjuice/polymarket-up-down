@@ -38,6 +38,17 @@ def test_chainlink_update_kept_for_wanted_symbol_only():
                            symbols, TS) == []
 
 
+def test_chainlink_rejection_is_raised_not_ignored():
+    """The reply RTDS has sent to every price subscription since 2026-11-30."""
+    import pytest
+
+    msg = {"body": {"message": "Price topics moved to PolyBolt (wss://ws-live-v2.polymarket.com/ws), please visit "
+                               "https://docs.polymarket.com/migrate/rtds-to-polybolt to learn more"},
+           "statusCode": 400}
+    with pytest.raises(ConnectionError, match="moved to PolyBolt"):
+        parse_chainlink(msg, {"btc/usd": "BTC"}, TS)
+
+
 def test_polymarket_price_change_produces_delta_rows():
     msg = {
         "market": MARKET,
