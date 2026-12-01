@@ -27,6 +27,10 @@ Install [uv](https://docs.astral.sh/uv/), then:
 uv sync                    # install
 uv run pytest              # run the tests
 
+# once: the Chainlink feed needs credentials (see "Credentials" below)
+Copy-Item .env.example .env   # then add your Chainlink key to .env
+uv run --with py-clob-client python scripts/get_clob_creds.py
+
 uv run cbin record --series btc-5m,eth-5m --feeds chainlink,coinbase,hyperliquid   # leave running for hours
 uv run cbin inspect data   # what has been recorded
 uv run cbin calibrate data # how good is the model?
@@ -35,6 +39,18 @@ uv run cbin backtest data  # would a strategy make money?
 
 Results only mean something after about **50 resolved markets** (4 hours or
 more of recording).
+
+### Credentials
+
+Polymarket serves Chainlink prices through its PolyBolt feed, which needs two
+things in `.env` (never committed):
+
+- **Chainlink Data Streams key**: create Data Streams credentials in the
+  Chainlink app and use the value labelled *Username* as `CHAINLINK_API_KEY`.
+- **Polymarket CLOB API credentials**: `scripts/get_clob_creds.py` creates
+  them and writes them to `.env`. With `POLYMARKET_PRIVATE_KEY` empty it uses
+  a new key holding no funds. (The *Relayer API keys* in Polymarket's settings
+  are a different kind of key and do not work here.)
 
 ## How it works
 
@@ -65,14 +81,9 @@ Every option is listed by `uv run cbin <command> --help`.
 
 | | |
 |---|---|
-| **Data** | Order books and exchanges record fine. **Chainlink has been missing since 2026-11-30**: Polymarket moved its price feeds to PolyBolt, which needs API credentials (see below) |
+| **Data** | Recording works, including Chainlink's own 60-second average (via PolyBolt). Recordings from 2026-11-30 13:49 to 2026-12-01 have no Chainlink prices (feed moved) |
 | **Model** | v3 uses the real strike (a 60-second average) and is 4% behind the market overall, down from 12%; in the last 30 seconds it beats the market (78 markets) |
 | **Backtests** | Work. Order speed matters: the same trades made $107 with no delay and $20 with 500 ms |
-
-> [!IMPORTANT]
-> New recordings have no settlement price until the Chainlink feed moves to
-> PolyBolt. That needs Polymarket CLOB API credentials and a Chainlink Data
-> Streams key ([migration guide](https://docs.polymarket.com/migrate/rtds-to-polybolt)).
 
 ## Next steps
 
@@ -80,7 +91,7 @@ Every option is listed by `uv run cbin <command> --help`.
 - [x] Model grading (calibration)
 - [x] Replay engine and fill simulator
 - [x] Model v3: price the real settlement rule
-- [ ] Move the Chainlink feed to PolyBolt (needs credentials)
+- [x] Move the Chainlink feed to PolyBolt
 - [ ] Model v4: use faster exchange feeds to anticipate Chainlink
 - [ ] Strategy, then live paper trading
 - [ ] More markets (ETH, SOL, XRP, 15-minute, Kalshi)

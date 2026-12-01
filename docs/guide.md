@@ -15,7 +15,7 @@ Reference details behind the [README](../README.md).
 
 | Feed | Gives | Rate | Why |
 |---|---|---|---|
-| `chainlink` | The settlement price, about once a second | ~1/s per asset | Decides every market |
+| `chainlink` | The Chainlink price and Chainlink's own 60-second average (`chainlink-twap` in `data/`), via Polymarket's PolyBolt feed; needs credentials | ~1/s each, per asset | Decides every market |
 | Polymarket (always on) | Full order book and trades per token | ~1,500 rows/s | Where trading happens |
 | `binance` | Perpetual futures best bid/ask and trades | ~450 rows/s | Usually moves first; the heaviest feed |
 | `coinbase` | Spot price and trades | ~8/s | Likely part of Chainlink's average |
@@ -128,7 +128,9 @@ is cheap by at least `--min-edge` after fees, and holds to the end.
 | 2026-12-01 | v1 and v2 trail the market by ~9–13% Brier, mostly in the last minute |
 | 2026-12-01 | v3 (60 s average strike) trails the market by 4% overall and beats it in the last 30 s (Brier 0.086 vs 0.094); its probabilities are well calibrated (98% predictions came true 98% of the time). 78 markets |
 | 2026-12-01 | The remaining gap is early in the window (2–5 minutes left), where the market seems to know more: the case for using faster exchange feeds |
-| 2026-11-30 | Polymarket moved price feeds from RTDS to PolyBolt, which needs CLOB API credentials and a Chainlink Data Streams key. The old feed has returned nothing since about 13:49 UTC |
+| 2026-11-30 | Polymarket moved price feeds from RTDS to PolyBolt, which needs CLOB API credentials and a Chainlink Data Streams key. Recordings from about 13:49 UTC until the feed moved on 2026-12-01 have no Chainlink prices |
+| 2026-12-01 | PolyBolt also streams Chainlink's own 60-second average, the exact number TWAP markets settle on; it is now recorded as `chainlink-twap` |
+| 2026-12-01 | v3's strike, averaged from 1-second prices, matched Chainlink's own 60-second average at the window start to within 0.11 basis points (BTC) and 0.01 (ETH) |
 
 Still open: the exact fee formula, whether volatility is still underestimated
 after fixing the rule, and this computer's clock accuracy (keep Windows Time on).
