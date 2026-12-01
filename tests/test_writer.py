@@ -1,8 +1,8 @@
 import pyarrow.parquet as pq
 
-from crypto_binaries.bus import Bus
-from crypto_binaries.events import ALL_EVENT_TYPES, PriceTick, Trade
-from crypto_binaries.record.writer import ParquetSink, arrow_schema
+from crypto_binaries.core.bus import Bus
+from crypto_binaries.core.events import ALL_EVENT_TYPES, PriceTick, Trade
+from crypto_binaries.storage.writer import ParquetSink, arrow_schema
 
 
 def test_every_event_type_has_an_arrow_schema():

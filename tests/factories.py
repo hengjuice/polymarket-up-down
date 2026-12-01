@@ -1,6 +1,6 @@
 """Small builders for events used across tests."""
 
-from crypto_binaries.events import BookEvent, MarketMeta, PriceTick, Resolution, Trade
+from crypto_binaries.core.events import BookEvent, MarketMeta, PriceTick, Resolution, Trade
 
 S = 1_000_000_000
 

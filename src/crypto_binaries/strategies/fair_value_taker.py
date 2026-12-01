@@ -19,8 +19,9 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from crypto_binaries.fairvalue import MODELS, FairValuePredictor
-from crypto_binaries.strategy import Context, Strategy
+from crypto_binaries.models.fairvalue import MODELS, FairValuePredictor
+from crypto_binaries.strategies.base import Context, Strategy
+from crypto_binaries.strategies.registry import register_strategy
 
 
 @dataclass
@@ -45,12 +46,16 @@ class Decision:
     order_id: int
 
 
+@register_strategy
 @dataclass
 class FairValueTaker(Strategy):
+    """Buy whichever side the model says is cheap by at least min_edge; hold to the end."""
+
     config: FairValueTakerConfig = field(default_factory=FairValueTakerConfig)
     decisions: list[Decision] = field(default_factory=list)
 
     name = "fair-value-taker"
+    Config = FairValueTakerConfig
 
     def start(self, ctx: Context) -> None:
         spec = next((m for m in MODELS if m.id == self.config.model), None)

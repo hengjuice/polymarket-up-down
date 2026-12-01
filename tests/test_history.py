@@ -2,18 +2,12 @@ import json
 import math
 from datetime import datetime, timedelta, timezone
 
-from crypto_binaries.events import MarketMeta, Resolution
-from crypto_binaries.history.markets import (
-    block_hours,
-    blocks,
-    format_summary,
-    import_markets,
-    month_starts,
-    series_slug,
-)
-from crypto_binaries.markets import SeriesSpec
-from crypto_binaries.record.reader import read_table
-from crypto_binaries.replay import load_stream
+from crypto_binaries.core.events import MarketMeta, Resolution
+from crypto_binaries.core.timeutil import month_starts
+from crypto_binaries.engine.replay import load_stream
+from crypto_binaries.instruments.updown import SeriesSpec
+from crypto_binaries.storage.reader import read_table
+from crypto_binaries.venues.polymarket.history_markets import block_hours, blocks, format_summary, import_markets
 
 UTC = timezone.utc
 BTC5 = SeriesSpec.parse("btc-5m")
@@ -61,7 +55,7 @@ class FakeGamma:
 
 def test_block_sizes_stay_under_the_page_cap():
     assert block_hours(BTC5) == 8 and block_hours(SeriesSpec.parse("btc-15m")) == 24
-    assert series_slug(SeriesSpec.parse("eth-15m")) == "eth-up-or-down-15m"
+    assert SeriesSpec.parse("eth-15m").gamma_slug == "eth-up-or-down-15m"
     lo = datetime(2026, 1, 1, tzinfo=UTC)
     parts = blocks(lo, lo + timedelta(days=1, hours=3), 8)
     assert parts[0] == (lo, lo + timedelta(hours=8)) and parts[-1][1] == lo + timedelta(days=1, hours=3)

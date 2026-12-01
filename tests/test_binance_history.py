@@ -7,8 +7,8 @@ import numpy as np
 import pyarrow.parquet as pq
 import pytest
 
-from crypto_binaries.history.binance import daily_url, import_binance, klines_to_prices, monthly_url
-from crypto_binaries.history.proxy import Markets, evaluate, format_scores
+from crypto_binaries.venues.binance.history import daily_url, import_binance, klines_to_prices, monthly_url
+from crypto_binaries.research.proxy import Markets, evaluate, format_scores
 
 UTC = timezone.utc
 S = 1_000_000_000

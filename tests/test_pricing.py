@@ -3,7 +3,7 @@ import random
 
 import pytest
 
-from crypto_binaries.pricing import EwmaVol, digital_up_prob
+from crypto_binaries.models.pricing import EwmaVol, digital_up_prob
 
 SIGMA = 0.0003  # per sqrt-second, roughly 53% annualized
 

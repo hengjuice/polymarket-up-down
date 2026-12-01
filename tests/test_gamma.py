@@ -2,14 +2,8 @@ import math
 
 import pytest
 
-from crypto_binaries.markets import SeriesSpec
-from crypto_binaries.markets.gamma import (
-    event_slug,
-    parse_market_meta,
-    parse_resolution,
-    settle_rule,
-    window_start,
-)
+from crypto_binaries.instruments.updown import SeriesSpec, event_slug, window_start
+from crypto_binaries.venues.polymarket.gamma import parse_market_meta, parse_resolution, settle_rule
 
 UP = "111"
 DOWN = "222"

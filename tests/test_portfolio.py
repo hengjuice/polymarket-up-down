@@ -1,9 +1,9 @@
 import pytest
 
-from crypto_binaries.book import BookStore
-from crypto_binaries.bus import Bus
-from crypto_binaries.events import BookEvent
-from crypto_binaries.sim import BUY, MAKER, SELL, TAKER, FeeModel, Fill, Portfolio
+from crypto_binaries.marketdata.book import BookStore
+from crypto_binaries.core.bus import Bus
+from crypto_binaries.core.events import BookEvent
+from crypto_binaries.execution import BUY, MAKER, SELL, TAKER, FeeModel, Fill, Portfolio
 from factories import book, meta, resolution
 
 

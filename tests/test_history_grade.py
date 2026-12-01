@@ -3,14 +3,14 @@ from datetime import datetime, timezone
 import numpy as np
 import pytest
 
-from crypto_binaries.events import PriceTick
-from crypto_binaries.history.grade import TAUS, _load_trades, _market_price, _probability, grade, report
-from crypto_binaries.history.markets import import_markets
-from crypto_binaries.history.trades import import_trades
-from crypto_binaries.markets import SeriesSpec
-from crypto_binaries.pricing import digital_up_prob
-from crypto_binaries.record.reader import read_table
-from crypto_binaries.record.writer import write_events
+from crypto_binaries.core.events import PriceTick
+from crypto_binaries.research.grade import TAUS, _load_trades, _market_price, _probability, grade, report
+from crypto_binaries.venues.polymarket.history_markets import import_markets
+from crypto_binaries.venues.polymarket.history_trades import import_trades
+from crypto_binaries.instruments.updown import SeriesSpec
+from crypto_binaries.models.pricing import digital_up_prob
+from crypto_binaries.storage.reader import read_table
+from crypto_binaries.storage.writer import write_events
 from test_history import FakeGamma
 
 UTC = timezone.utc
