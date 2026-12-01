@@ -56,6 +56,7 @@ have been filled at, after delay, queue position and fees.
 | `cbin record` | Streams live data to `data/` until stopped. `--series btc-5m,eth-15m` picks markets; `--feeds` picks price feeds |
 | `cbin inspect` | Counts what is in a recording |
 | `cbin calibrate` | Scores the model's predictions against outcomes and against the market's own prices |
+| `cbin reprice` | Re-runs the models over a recording into a new folder, so new models can be graded on old data |
 | `cbin backtest` | Replays a recording through a strategy. `--latency-ms 0,150,500` compares order delays |
 
 Every option is listed by `uv run cbin <command> --help`.
@@ -64,17 +65,22 @@ Every option is listed by `uv run cbin <command> --help`.
 
 | | |
 |---|---|
-| **Data** | Recording works: Chainlink, Polymarket order books, three exchanges, outcomes |
-| **Model** | About 9% worse than the market's own prices (77 markets), mostly in the last minute |
-| **Why** | The models assume the strike is a single price; it is a 60-second average (matched 68 of 69 markets) |
+| **Data** | Order books and exchanges record fine. **Chainlink has been missing since 2026-11-30**: Polymarket moved its price feeds to PolyBolt, which needs API credentials (see below) |
+| **Model** | v3 uses the real strike (a 60-second average) and is 4% behind the market overall, down from 12%; in the last 30 seconds it beats the market (78 markets) |
 | **Backtests** | Work. Order speed matters: the same trades made $107 with no delay and $20 with 500 ms |
+
+> [!IMPORTANT]
+> New recordings have no settlement price until the Chainlink feed moves to
+> PolyBolt. That needs Polymarket CLOB API credentials and a Chainlink Data
+> Streams key ([migration guide](https://docs.polymarket.com/migrate/rtds-to-polybolt)).
 
 ## Next steps
 
 - [x] Recorder
 - [x] Model grading (calibration)
 - [x] Replay engine and fill simulator
-- [ ] Model v3: price the real settlement rule
+- [x] Model v3: price the real settlement rule
+- [ ] Move the Chainlink feed to PolyBolt (needs credentials)
 - [ ] Model v4: use faster exchange feeds to anticipate Chainlink
 - [ ] Strategy, then live paper trading
 - [ ] More markets (ETH, SOL, XRP, 15-minute, Kalshi)

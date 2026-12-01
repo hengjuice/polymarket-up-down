@@ -56,10 +56,19 @@ every 5 minutes. Open them with pandas, polars or DuckDB.
 Rows within one market share a single outcome, so judge it by the number of
 markets (it warns below 50), not rows.
 
-| Model | Volatility estimate |
-|---|---|
-| `lognormal-v1` | From 1-second Chainlink moves |
-| `lognormal-v2` | From 30-second moves (Chainlink is smoothed, so 1-second moves understate it) |
+| Model | Volatility estimate | Strike |
+|---|---|---|
+| `lognormal-v1` | From 1-second Chainlink moves | Price at the start |
+| `lognormal-v2` | From 30-second moves (Chainlink is smoothed, so 1-second moves understate it) | Price at the start |
+| `lognormal-v3` | Same as v2 | 60 s average before the start, as TWAP markets settle |
+
+New models only get logged live from the moment they exist. To grade one on
+older recordings, reprice them into a separate folder and calibrate that:
+
+```powershell
+uv run cbin reprice data --out data-repriced
+uv run cbin calibrate data-repriced
+```
 
 ## Reading the backtest report
 
@@ -116,7 +125,10 @@ is cheap by at least `--min-edge` after fees, and holds to the end.
 | 2026-11-30 | Fee rates differ by asset: 0.05 for BTC, 0.01 for ETH |
 | 2026-11-30 | Order delay matters: the same trades made $107 (0 ms), $35 (150 ms), $20 (500 ms) over 10 markets |
 | 2026-12-01 | Settlement compares a 60 s average at the end with a 60 s average before the start (68 of 69 markets; point prices 65) |
-| 2026-12-01 | Both models trail the market by ~9% Brier over 77 markets, mostly in the last minute |
+| 2026-12-01 | v1 and v2 trail the market by ~9–13% Brier, mostly in the last minute |
+| 2026-12-01 | v3 (60 s average strike) trails the market by 4% overall and beats it in the last 30 s (Brier 0.086 vs 0.094); its probabilities are well calibrated (98% predictions came true 98% of the time). 78 markets |
+| 2026-12-01 | The remaining gap is early in the window (2–5 minutes left), where the market seems to know more: the case for using faster exchange feeds |
+| 2026-11-30 | Polymarket moved price feeds from RTDS to PolyBolt, which needs CLOB API credentials and a Chainlink Data Streams key. The old feed has returned nothing since about 13:49 UTC |
 
 Still open: the exact fee formula, whether volatility is still underestimated
 after fixing the rule, and this computer's clock accuracy (keep Windows Time on).
