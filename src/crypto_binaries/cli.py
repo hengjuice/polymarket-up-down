@@ -231,6 +231,29 @@ def import_cmd(args: argparse.Namespace) -> None:
             note = f"; not published yet: {', '.join(s.missing_days)}" if s.missing_days else ""
             print(f"{symbol}: {s.seconds:,} seconds ({s.months_fetched} months fetched, "
                   f"{s.months_cached} already on disk){note}")
+    elif args.what == "trades":
+        from crypto_binaries.history.trades import import_trades
+
+        series = SeriesSpec.parse(args.series).key
+        log.info("importing %s trades since %s (1 market in %d) into %s", series, args.since, args.every, args.out)
+        try:
+            s = import_trades(args.out, series, day(args.since), until, every=args.every,
+                              workers=args.workers, progress=log.info)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
+        print(f"{series}: {s.trades:,} trades in {s.markets:,} markets "
+              f"({s.months_fetched} months fetched, {s.months_cached} already on disk)")
+
+
+def grade_history(args: argparse.Namespace) -> None:
+    from crypto_binaries.history.grade import grade, report
+
+    spec = SeriesSpec.parse(args.series)
+    try:
+        g = grade(args.root, spec.key, spec.asset.upper())
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    print(report(g))
 
 
 def proxy_check(args: argparse.Namespace) -> None:
@@ -324,6 +347,18 @@ def main(argv: list[str] | None = None) -> None:
     ib.add_argument("--until", default=None, help="stop before this day (YYYY-MM-DD; default: now)")
     ib.add_argument("--out", default="history", help="output folder")
 
+    it = imp_sub.add_parser("trades", help="every Polymarket trade of imported markets (Data API)")
+    it.add_argument("--series", default="btc-5m")
+    it.add_argument("--since", default="2026-02-01", help="first month to import (YYYY-MM-DD; rounded to the month)")
+    it.add_argument("--until", default=None, help="stop before this day (YYYY-MM-DD; default: now)")
+    it.add_argument("--every", type=int, default=1, help="keep 1 market in N (a systematic sample)")
+    it.add_argument("--out", default="history", help="output folder (must already hold imported markets)")
+    it.add_argument("--workers", type=int, default=8, help="parallel requests")
+
+    gh = sub.add_parser("grade-history", help="grade model v3 over imported history against trade prices")
+    gh.add_argument("root", nargs="?", default="history")
+    gh.add_argument("--series", default="btc-5m")
+
     pcx = sub.add_parser("proxy-check", help="score Binance stand-ins against official strike/final prices")
     pcx.add_argument("root", nargs="?", default="history")
     pcx.add_argument("--series", default="btc-5m")
@@ -366,6 +401,8 @@ def main(argv: list[str] | None = None) -> None:
         import_cmd(args)
     elif args.command == "proxy-check":
         proxy_check(args)
+    elif args.command == "grade-history":
+        grade_history(args)
     elif args.command == "backtest":
         backtest(args)
 
