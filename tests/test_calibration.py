@@ -4,11 +4,11 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from crypto_binaries.bus import Bus
-from crypto_binaries.calibration import brier, load_scored, log_loss, reliability, report
-from crypto_binaries.events import Prediction, Resolution
-from crypto_binaries.record.reader import read_table
-from crypto_binaries.record.writer import ParquetSink
+from crypto_binaries.core.bus import Bus
+from crypto_binaries.research.calibration import brier, load_scored, log_loss, reliability, report
+from crypto_binaries.core.events import Prediction, Resolution
+from crypto_binaries.storage.reader import read_table
+from crypto_binaries.storage.writer import ParquetSink
 
 
 def test_brier_and_log_loss_known_values():

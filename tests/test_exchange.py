@@ -1,11 +1,11 @@
 import pytest
 
-from crypto_binaries.book import BookStore
-from crypto_binaries.bus import Bus
-from crypto_binaries.events import BookEvent
-from crypto_binaries.replay import SimLoop
-from crypto_binaries.sim import BUY, MAKER, SELL, TAKER, FeeModel, SimExchange
-from crypto_binaries.sim.orders import CANCELLED, FILLED, REJECTED, RESTING
+from crypto_binaries.marketdata.book import BookStore
+from crypto_binaries.core.bus import Bus
+from crypto_binaries.core.events import BookEvent
+from crypto_binaries.core.clock import SimLoop
+from crypto_binaries.execution import BUY, MAKER, SELL, TAKER, FeeModel, SimExchange
+from crypto_binaries.execution.orders import CANCELLED, FILLED, REJECTED, RESTING
 from factories import S, book, items, meta, trade
 
 MS = 1_000_000

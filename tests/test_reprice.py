@@ -1,10 +1,10 @@
 import pytest
 
-from crypto_binaries.calibration import load_scored
+from crypto_binaries.research.calibration import load_scored
 from crypto_binaries.cli import main
-from crypto_binaries.record.reader import read_table
-from crypto_binaries.record.writer import ParquetSink
-from crypto_binaries.reprice import reprice, resolve_models
+from crypto_binaries.storage.reader import read_table
+from crypto_binaries.storage.writer import ParquetSink
+from crypto_binaries.engine.reprice import reprice, resolve_models
 from factories import S, book, meta, resolution, tick
 
 START = 1_000 * S

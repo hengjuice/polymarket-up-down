@@ -3,12 +3,12 @@
 import json
 import math
 
-from crypto_binaries.events import BookEvent, PriceTick, RawMessage, Trade
-from crypto_binaries.feeds.binance import parse_binance
-from crypto_binaries.feeds.chainlink import ChainlinkFeed, parse_polybolt
-from crypto_binaries.feeds.coinbase import parse_coinbase
-from crypto_binaries.feeds.hyperliquid import parse_hyperliquid
-from crypto_binaries.feeds.polymarket import parse_polymarket
+from crypto_binaries.core.events import BookEvent, PriceTick, RawMessage, Trade
+from crypto_binaries.venues.binance.feed import parse_binance
+from crypto_binaries.venues.chainlink.polybolt import ChainlinkFeed, parse_polybolt
+from crypto_binaries.venues.coinbase.feed import parse_coinbase
+from crypto_binaries.venues.hyperliquid.feed import parse_hyperliquid
+from crypto_binaries.venues.polymarket.clob import parse_polymarket
 
 TS = 1_795_833_461_118_000_000
 UP = "10644494219892009298033076868081081823477781196339750122961430785382840754639"
@@ -65,8 +65,8 @@ class _FakeSocket:
 
 
 def _feed():
-    from crypto_binaries.bus import Bus
-    from crypto_binaries.credentials import PolyBoltCredentials
+    from crypto_binaries.core.bus import Bus
+    from crypto_binaries.core.credentials import PolyBoltCredentials
 
     creds = PolyBoltCredentials("k", "s", "p", "c")
     return ChainlinkFeed(Bus(), ["BTC", "ETH"], credentials=creds)
@@ -102,7 +102,7 @@ def test_polybolt_refused_sign_in_raises_without_subscribing():
 def test_credentials_from_dotenv(tmp_path, monkeypatch):
     import pytest
 
-    from crypto_binaries.credentials import MissingCredentials, PolyBoltCredentials, load_dotenv
+    from crypto_binaries.core.credentials import MissingCredentials, PolyBoltCredentials, load_dotenv
 
     for name in PolyBoltCredentials.NAMES:
         monkeypatch.delenv(name, raising=False)

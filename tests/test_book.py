@@ -1,7 +1,7 @@
 import math
 
-from crypto_binaries.book import BookStore, L2Book
-from crypto_binaries.events import BookEvent
+from crypto_binaries.marketdata.book import BookStore, L2Book
+from crypto_binaries.core.events import BookEvent
 
 
 def _row(action, side="", price=math.nan, size=0.0, best_bid=math.nan, best_ask=math.nan):
