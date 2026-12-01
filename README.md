@@ -73,6 +73,7 @@ have been filled at, after delay, queue position and fees.
 | `cbin inspect` | Counts what is in a recording |
 | `cbin calibrate` | Scores the model's predictions against outcomes and against the market's own prices |
 | `cbin reprice` | Re-runs the models over a recording into a new folder, so new models can be graded on old data |
+| `cbin import markets` | Downloads every past market since Dec 2025 with its outcome and official strike and final price into `history/` |
 | `cbin backtest` | Replays a recording through a strategy. `--latency-ms 0,150,500` compares order delays |
 
 Every option is listed by `uv run cbin <command> --help`.

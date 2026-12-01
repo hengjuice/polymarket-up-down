@@ -4,6 +4,7 @@ Reference details behind the [README](../README.md).
 
 - [Feeds](#feeds)
 - [Files in data/](#files-in-data)
+- [Historical data](#historical-data)
 - [Reading the calibration report](#reading-the-calibration-report)
 - [Reading the backtest report](#reading-the-backtest-report)
 - [Writing a strategy](#writing-a-strategy)
@@ -36,10 +37,31 @@ every 5 minutes. Open them with pandas, polars or DuckDB.
 | `trades` | Trade on any venue |
 | `book` | Polymarket order-book change (a snapshot is a `clear` row followed by `level` rows) |
 | `markets` | Market discovered: window, fees, settlement rule |
-| `resolutions` | Outcome, usually 2 to 6 minutes after the window ends |
+| `resolutions` | Outcome, usually 2 to 6 minutes after the window ends, with the official strike and final price when Polymarket publishes them |
 | `predictions` | Model prediction for one market at one moment |
 | `feed_status` | Feed connect, disconnect or stall |
 | `raw` | Venue message not parsed yet, kept as-is |
+
+## Historical data
+
+Live recordings start when the recorder starts. For longer history, importers
+fill a separate folder (`history/`) in the same format, so the other commands
+work on it too.
+
+```powershell
+uv run cbin import markets --series btc-5m,eth-5m --since 2025-12-01
+uv run cbin inspect history
+```
+
+`import markets` fetches every closed market from Polymarket's Gamma API (the
+series start on 2025-12-18), with its outcome and, for most markets, the
+official strike and final price. It works month by month: finished months
+already on disk are skipped, so rerunning it only fetches what is new. Gaps in
+coverage are real: Polymarket occasionally runs no markets for a few hours.
+
+Order books cannot be imported (nobody publishes them after the fact), so
+backtests on imported history will be approximate. Planned next: Binance
+1-second prices as a stand-in for Chainlink, and Polymarket's trade history.
 
 ## Reading the calibration report
 
@@ -131,6 +153,7 @@ is cheap by at least `--min-edge` after fees, and holds to the end.
 | 2026-11-30 | Polymarket moved price feeds from RTDS to PolyBolt, which needs CLOB API credentials and a Chainlink Data Streams key. Recordings from about 13:49 UTC until the feed moved on 2026-12-01 have no Chainlink prices |
 | 2026-12-01 | PolyBolt also streams Chainlink's own 60-second average, the exact number TWAP markets settle on; it is now recorded as `chainlink-twap` |
 | 2026-12-01 | v3's strike, averaged from 1-second prices, matched Chainlink's own 60-second average at the window start to within 0.11 basis points (BTC) and 0.01 (ETH) |
+| 2026-12-01 | Imported history: 95,569 BTC 5-minute markets from 2025-12-18 to 2026-12-01 (95% of windows; the rest never ran). Gamma's rules text marks markets from 2026-08-07 as TWAP and earlier ones as point-price. Official strike and final prices exist from 2026-02-19 (71,375 markets) and agree with every outcome |
 
 Still open: the exact fee formula, whether volatility is still underestimated
 after fixing the rule, and this computer's clock accuracy (keep Windows Time on).
