@@ -1,0 +1,159 @@
+# Guide
+
+Reference details behind the [README](../README.md).
+
+- [Feeds](#feeds)
+- [Files in data/](#files-in-data)
+- [Reading the calibration report](#reading-the-calibration-report)
+- [Reading the backtest report](#reading-the-backtest-report)
+- [Writing a strategy](#writing-a-strategy)
+- [Findings so far](#findings-so-far)
+- [Code layout](#code-layout)
+- [Glossary](#glossary)
+
+## Feeds
+
+| Feed | Gives | Rate | Why |
+|---|---|---|---|
+| `chainlink` | The settlement price, about once a second | ~1/s per asset | Decides every market |
+| Polymarket (always on) | Full order book and trades per token | ~1,500 rows/s | Where trading happens |
+| `binance` | Perpetual futures best bid/ask and trades | ~450 rows/s | Usually moves first; the heaviest feed |
+| `coinbase` | Spot price and trades | ~8/s | Likely part of Chainlink's average |
+| `hyperliquid` | Perpetual futures best bid/ask and trades | ~10/s | A lighter second futures venue |
+
+The model only uses Chainlink and the Polymarket book today. The exchange
+feeds are recorded so later models can anticipate Chainlink, which arrives
+about 1.4 s after Binance.
+
+## Files in data/
+
+`data/<table>/date=YYYY-MM-DD/<table>-<time>.parquet`, one new file per table
+every 5 minutes. Open them with pandas, polars or DuckDB.
+
+| Table | One row per |
+|---|---|
+| `prices` | Price update from any feed |
+| `trades` | Trade on any venue |
+| `book` | Polymarket order-book change (a snapshot is a `clear` row followed by `level` rows) |
+| `markets` | Market discovered: window, fees, settlement rule |
+| `resolutions` | Outcome, usually 2 to 6 minutes after the window ends |
+| `predictions` | Model prediction for one market at one moment |
+| `feed_status` | Feed connect, disconnect or stall |
+| `raw` | Venue message not parsed yet, kept as-is |
+
+## Reading the calibration report
+
+`cbin calibrate` joins every logged prediction with the market's outcome.
+
+- **Brier score**: average squared error of the probabilities. Lower is better;
+  always guessing 50% scores 0.25.
+- **Skill vs market**: better (+) or worse (−) than using the market's own
+  price as the forecast. The number that matters.
+- **By time to expiry**: where in the window the model wins or loses.
+- **Reliability table**: predictions grouped by probability, next to how often
+  UP actually won.
+
+Rows within one market share a single outcome, so judge it by the number of
+markets (it warns below 50), not rows.
+
+| Model | Volatility estimate |
+|---|---|
+| `lognormal-v1` | From 1-second Chainlink moves |
+| `lognormal-v2` | From 30-second moves (Chainlink is smoothed, so 1-second moves understate it) |
+
+## Reading the backtest report
+
+The fill simulator models what usually makes backtests too optimistic:
+
+| Friction | How it is simulated |
+|---|---|
+| Order delay | Orders are matched against the book as it was when they would have arrived (`--latency-ms`) |
+| Taker orders | Walk the book level by level; liquidity taken stays used until the venue updates it |
+| Maker orders | Wait behind the queue at their price. `--queue conservative` or `optimistic` brackets how cancellations help |
+| Fees | Takers pay `shares × rate × (p(1 − p))^exponent` at each market's published rate; makers pay nothing |
+| Settlement | Shares held at the end pay $1 or $0 from the recorded outcome |
+
+| Column | Meaning |
+|---|---|
+| `fill %` | Shares filled out of shares ordered |
+| `events`, `win %` | Markets traded that resolved, and the share that made money |
+| `P&L $` | Ending value minus starting cash (open positions at their best bid) |
+| `max DD $` | Largest fall from a previous high in account value |
+| `mk 5s c` | Markout: cents per share the price moved for (+) or against (−) each fill 5 s later |
+
+## Writing a strategy
+
+Subclass `Strategy` and use only the `Context` it is given, so the same code
+runs in backtests and, later, live:
+
+```python
+from crypto_binaries.strategy import Context, Strategy
+
+
+class MyStrategy(Strategy):
+    name = "my-strategy"
+
+    def start(self, ctx: Context) -> None:
+        self.ctx = ctx
+        ctx.every(1.0, self.on_timer)
+
+    def on_timer(self, now_ns: int) -> None:
+        for market in self.ctx.markets.values():
+            ask = self.ctx.best_ask(market.up_token)
+            # self.ctx.buy(market.up_token, price=ask, size=10)
+```
+
+The reference strategy, `fair-value-taker`, buys whichever side the model says
+is cheap by at least `--min-edge` after fees, and holds to the end.
+
+## Findings so far
+
+| Date | Finding |
+|---|---|
+| 2026-11-28 | Markets settle on Chainlink, not on an exchange; newly listed markets mention a TWAP |
+| 2026-11-30 | Chainlink's price is smoothed: 5–30 s moves are 1.6–2.1× larger than 1 s moves imply |
+| 2026-11-30 | Chainlink arrives ~1.4 s after Binance; Polymarket ~0.15 s after |
+| 2026-11-30 | Fee rates differ by asset: 0.05 for BTC, 0.01 for ETH |
+| 2026-11-30 | Order delay matters: the same trades made $107 (0 ms), $35 (150 ms), $20 (500 ms) over 10 markets |
+| 2026-12-01 | Settlement compares a 60 s average at the end with a 60 s average before the start (68 of 69 markets; point prices 65) |
+| 2026-12-01 | Both models trail the market by ~9% Brier over 77 markets, mostly in the last minute |
+
+Still open: the exact fee formula, whether volatility is still underestimated
+after fixing the rule, and this computer's clock accuracy (keep Windows Time on).
+
+## Code layout
+
+```text
+src/crypto_binaries/
+├── events.py, bus.py    typed events and the event bus
+├── feeds/               one file per data source
+├── markets/             market discovery and outcomes
+├── book.py              order-book rebuilding
+├── record/              writing and reading Parquet
+├── pricing.py           probability formula, volatility
+├── fairvalue.py         live predictor and model definitions
+├── calibration.py       prediction scoring
+├── replay.py            replay engine
+├── sim/                 fill simulator and portfolio
+├── strategy.py          strategy interface
+├── strategies/          strategies
+├── backtest.py          backtest runner and report
+└── cli.py               the cbin command
+```
+
+## Glossary
+
+| Term | Meaning |
+|---|---|
+| Ask / bid | Lowest price someone will sell at / highest price someone will buy at |
+| Backtest | Running a strategy on recorded data |
+| Calibration | Whether predicted probabilities match how often things happen |
+| Chainlink | A price oracle: a reference price built from many exchanges |
+| Edge | Model value minus price, per share, after fees |
+| Maker / taker | A maker order waits in the book; a taker order trades immediately |
+| Markout | How the price moved after a fill |
+| Order book | All waiting buy and sell orders at each price |
+| Perpetual future | A futures contract with no expiry; often moves before spot prices |
+| Strike | The starting price each market compares against |
+| TWAP | Time-weighted average price |
+| Volatility | How much a price typically moves |

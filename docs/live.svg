@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 380" width="1000" height="380" role="img" aria-labelledby="t d">
+  <title id="t">Recording live data</title>
+  <desc id="d">Chainlink, Polymarket, exchange and Gamma data flow into the feeds and the market registry, which publish events onto one event bus. The bus fans out to the recorder, which writes Parquet files to data, the order-book store, the model, and feed statistics.</desc>
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1 1 L9 5 L1 9 z" fill="#8b949e"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .h { fill: #8b949e; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; }
+    .t { font-size: 15px; font-weight: 600; }
+    .s { font-size: 12.5px; }
+    .a { stroke: #8b949e; stroke-width: 1.6; fill: none; }
+  </style>
+
+  <text class="h" x="30" y="30">LIVE SOURCES</text>
+  <text class="h" x="300" y="30">INGEST</text>
+  <text class="h" x="690" y="30">USES OF EVERY EVENT</text>
+
+  <!-- sources -->
+  <g>
+    <rect x="30" y="46" width="220" height="60" rx="8" fill="#F1EFE8" stroke="#B4B2A9"/>
+    <text class="t" x="46" y="72" fill="#2C2C2A">Chainlink</text>
+    <text class="s" x="46" y="92" fill="#5F5E5A">the price that decides markets</text>
+
+    <rect x="30" y="124" width="220" height="60" rx="8" fill="#F1EFE8" stroke="#B4B2A9"/>
+    <text class="t" x="46" y="150" fill="#2C2C2A">Polymarket</text>
+    <text class="s" x="46" y="170" fill="#5F5E5A">order books and trades</text>
+
+    <rect x="30" y="202" width="220" height="60" rx="8" fill="#F1EFE8" stroke="#B4B2A9"/>
+    <text class="t" x="46" y="228" fill="#2C2C2A">Exchanges</text>
+    <text class="s" x="46" y="248" fill="#5F5E5A">Binance, Coinbase, Hyperliquid</text>
+
+    <rect x="30" y="290" width="220" height="60" rx="8" fill="#F1EFE8" stroke="#B4B2A9"/>
+    <text class="t" x="46" y="316" fill="#2C2C2A">Gamma API</text>
+    <text class="s" x="46" y="336" fill="#5F5E5A">market rules and outcomes</text>
+  </g>
+
+  <!-- ingest -->
+  <rect x="300" y="46" width="180" height="216" rx="10" fill="#E1F5EE" stroke="#5DCAA5"/>
+  <text class="t" x="390" y="140" text-anchor="middle" fill="#085041">Feeds</text>
+  <text class="s" x="390" y="162" text-anchor="middle" fill="#0F6E56">parse, timestamp,</text>
+  <text class="s" x="390" y="180" text-anchor="middle" fill="#0F6E56">reconnect</text>
+
+  <rect x="300" y="290" width="180" height="60" rx="10" fill="#E1F5EE" stroke="#5DCAA5"/>
+  <text class="t" x="390" y="316" text-anchor="middle" fill="#085041">Market registry</text>
+  <text class="s" x="390" y="336" text-anchor="middle" fill="#0F6E56">finds each new market</text>
+
+  <!-- bus -->
+  <rect x="540" y="46" width="90" height="304" rx="45" fill="#9FE1CB" stroke="#1D9E75"/>
+  <text class="t" x="585" y="192" text-anchor="middle" fill="#04342C">Event</text>
+  <text class="t" x="585" y="212" text-anchor="middle" fill="#04342C">bus</text>
+
+  <!-- consumers -->
+  <rect x="690" y="46" width="290" height="60" rx="8" fill="#FAEEDA" stroke="#EF9F27"/>
+  <text class="t" x="706" y="72" fill="#633806">Recorder</text>
+  <text class="s" x="706" y="92" fill="#854F0B">writes everything to data/ (Parquet)</text>
+
+  <rect x="690" y="124" width="290" height="60" rx="8" fill="#E1F5EE" stroke="#5DCAA5"/>
+  <text class="t" x="706" y="150" fill="#085041">Order books</text>
+  <text class="s" x="706" y="170" fill="#0F6E56">rebuilt and cross-checked</text>
+
+  <rect x="690" y="202" width="290" height="60" rx="8" fill="#EEEDFE" stroke="#AFA9EC"/>
+  <text class="t" x="706" y="228" fill="#3C3489">Model</text>
+  <text class="s" x="706" y="248" fill="#534AB7">P(UP) for every market, every 5 s</text>
+
+  <rect x="690" y="290" width="290" height="60" rx="8" fill="#E1F5EE" stroke="#5DCAA5"/>
+  <text class="t" x="706" y="316" fill="#085041">Feed stats</text>
+  <text class="s" x="706" y="336" fill="#0F6E56">message rates and delays</text>
+
+  <!-- arrows: sources -> ingest -->
+  <line class="a" x1="252" y1="76" x2="294" y2="76" marker-end="url(#ah)"/>
+  <line class="a" x1="252" y1="154" x2="294" y2="154" marker-end="url(#ah)"/>
+  <line class="a" x1="252" y1="232" x2="294" y2="232" marker-end="url(#ah)"/>
+  <line class="a" x1="252" y1="320" x2="294" y2="320" marker-end="url(#ah)"/>
+  <!-- registry opens a book connection per market -->
+  <line class="a" x1="390" y1="288" x2="390" y2="268" marker-end="url(#ah)"/>
+  <!-- ingest -> bus -->
+  <line class="a" x1="482" y1="154" x2="534" y2="154" marker-end="url(#ah)"/>
+  <line class="a" x1="482" y1="320" x2="534" y2="320" marker-end="url(#ah)"/>
+  <!-- bus -> consumers -->
+  <line class="a" x1="632" y1="76" x2="684" y2="76" marker-end="url(#ah)"/>
+  <line class="a" x1="632" y1="154" x2="684" y2="154" marker-end="url(#ah)"/>
+  <line class="a" x1="632" y1="232" x2="684" y2="232" marker-end="url(#ah)"/>
+  <line class="a" x1="632" y1="320" x2="684" y2="320" marker-end="url(#ah)"/>
+</svg>

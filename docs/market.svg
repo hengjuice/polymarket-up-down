@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 320" width="1060" height="320" role="img" aria-labelledby="t d">
+  <title id="t">How an Up or Down market settles</title>
+  <desc id="d">The strike is the average Chainlink price over the 60 seconds before the window opens. The final price is the average over the last 60 seconds of the window. If the final average is at or above the strike, UP pays one dollar; otherwise DOWN pays one dollar.</desc>
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1 1 L9 5 L1 9 z" fill="#8b949e"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .muted { fill: #8b949e; font-size: 13px; }
+    .tick { fill: #8b949e; font-size: 12px; }
+    .t { font-size: 15px; font-weight: 600; }
+    .s { font-size: 13px; }
+  </style>
+
+  <!-- 5-minute window bracket -->
+  <path d="M200 52 V44 H800 V52" fill="none" stroke="#8b949e" stroke-width="1.2"/>
+  <text class="muted" x="500" y="36" text-anchor="middle">5-minute window</text>
+
+  <!-- averaging windows -->
+  <rect x="80" y="62" width="120" height="166" rx="6" fill="#EF9F27" fill-opacity="0.16" stroke="#EF9F27" stroke-opacity="0.45"/>
+  <rect x="680" y="62" width="120" height="166" rx="6" fill="#7F77DD" fill-opacity="0.16" stroke="#7F77DD" stroke-opacity="0.45"/>
+
+  <!-- strike and final levels -->
+  <line x1="80" y1="162" x2="800" y2="162" stroke="#BA7517" stroke-width="1.4" stroke-dasharray="6 5"/>
+  <line x1="680" y1="116" x2="800" y2="116" stroke="#7F77DD" stroke-width="1.6" stroke-dasharray="6 5"/>
+
+  <!-- Chainlink price path -->
+  <polyline fill="none" stroke="#378ADD" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"
+    points="80,165 100,158 120,170 140,160 160,166 180,155 200,162 220,172 240,160 260,168 280,150 300,156 320,140 340,148 360,135 380,150 400,162 420,155 440,140 460,132 480,145 500,128 520,120 540,135 560,125 580,115 600,130 620,118 640,110 660,122 680,112 700,120 720,105 740,118 760,110 780,125 800,115"/>
+  <text x="330" y="118" font-size="13" fill="#378ADD">Chainlink price</text>
+
+  <text x="808" y="166" font-size="13" font-weight="600" fill="#BA7517">strike</text>
+  <text x="808" y="120" font-size="13" font-weight="600" fill="#7F77DD">final</text>
+
+  <!-- time axis -->
+  <line x1="60" y1="232" x2="820" y2="232" stroke="#8b949e" stroke-width="1.5"/>
+  <g stroke="#8b949e" stroke-width="1.5">
+    <line x1="80" y1="228" x2="80" y2="236"/>
+    <line x1="200" y1="226" x2="200" y2="238"/>
+    <line x1="680" y1="228" x2="680" y2="236"/>
+    <line x1="800" y1="226" x2="800" y2="238"/>
+  </g>
+  <text class="tick" x="80" y="254" text-anchor="middle">9:59:00</text>
+  <text class="tick" x="200" y="254" text-anchor="middle">10:00:00 opens</text>
+  <text class="tick" x="680" y="254" text-anchor="middle">10:04:00</text>
+  <text class="tick" x="800" y="254" text-anchor="middle">10:05:00 closes</text>
+
+  <text x="140" y="284" text-anchor="middle" font-size="13" font-weight="600" fill="#BA7517">Strike</text>
+  <text x="140" y="302" text-anchor="middle" font-size="12" fill="#BA7517">average of these 60 s</text>
+  <text x="740" y="284" text-anchor="middle" font-size="13" font-weight="600" fill="#7F77DD">Final price</text>
+  <text x="740" y="302" text-anchor="middle" font-size="12" fill="#7F77DD">average of these 60 s</text>
+
+  <!-- outcome -->
+  <circle cx="872" cy="142" r="3" fill="#8b949e"/>
+  <path d="M872 142 C 896 142, 892 101, 916 101" fill="none" stroke="#8b949e" stroke-width="1.6" marker-end="url(#ah)"/>
+  <path d="M872 142 C 896 142, 892 183, 916 183" fill="none" stroke="#8b949e" stroke-width="1.6" marker-end="url(#ah)"/>
+
+  <rect x="922" y="72" width="124" height="58" rx="8" fill="#E1F5EE" stroke="#5DCAA5"/>
+  <text class="t" x="984" y="96" text-anchor="middle" fill="#085041">final ≥ strike</text>
+  <text class="s" x="984" y="116" text-anchor="middle" fill="#0F6E56">UP pays $1</text>
+
+  <rect x="922" y="154" width="124" height="58" rx="8" fill="#FAECE7" stroke="#F0997B"/>
+  <text class="t" x="984" y="178" text-anchor="middle" fill="#712B13">final &lt; strike</text>
+  <text class="s" x="984" y="198" text-anchor="middle" fill="#993C1D">DOWN pays $1</text>
+</svg>
