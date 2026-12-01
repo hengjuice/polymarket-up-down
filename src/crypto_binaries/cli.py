@@ -209,18 +209,40 @@ def reprice_cmd(args: argparse.Namespace) -> None:
 def import_cmd(args: argparse.Namespace) -> None:
     from datetime import datetime, timezone
 
-    from crypto_binaries.history.markets import format_summary, import_markets
-
     def day(text: str) -> datetime:
         return datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=timezone.utc)
 
-    series = [SeriesSpec.parse(s) for s in args.series.split(",") if s.strip()]
     until = day(args.until) if args.until else None
-    log.info("importing %s markets since %s into %s", ",".join(s.key for s in series), args.since, args.out)
-    summaries = import_markets(
-        args.out, series, day(args.since), until, workers=args.workers, progress=log.info
-    )
-    print(format_summary(summaries))
+    if args.what == "markets":
+        from crypto_binaries.history.markets import format_summary, import_markets
+
+        series = [SeriesSpec.parse(s) for s in args.series.split(",") if s.strip()]
+        log.info("importing %s markets since %s into %s", ",".join(s.key for s in series), args.since, args.out)
+        summaries = import_markets(
+            args.out, series, day(args.since), until, workers=args.workers, progress=log.info
+        )
+        print(format_summary(summaries))
+    elif args.what == "binance":
+        from crypto_binaries.history.binance import import_binance
+
+        for symbol in (s.strip().upper() for s in args.symbols.split(",") if s.strip()):
+            log.info("importing Binance %s 1 s prices since %s into %s", symbol, args.since, args.out)
+            s = import_binance(args.out, symbol, day(args.since), until, progress=log.info)
+            note = f"; not published yet: {', '.join(s.missing_days)}" if s.missing_days else ""
+            print(f"{symbol}: {s.seconds:,} seconds ({s.months_fetched} months fetched, "
+                  f"{s.months_cached} already on disk){note}")
+
+
+def proxy_check(args: argparse.Namespace) -> None:
+    from crypto_binaries.history.proxy import evaluate, format_scores, load_markets, load_seconds
+
+    spec = SeriesSpec.parse(args.series)
+    try:
+        markets = load_markets(args.root, spec.key)
+        t0, seconds = load_seconds(args.root, spec.asset.upper())
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    print(format_scores(evaluate(markets, t0, seconds)))
 
 
 def backtest(args: argparse.Namespace) -> None:
@@ -296,6 +318,15 @@ def main(argv: list[str] | None = None) -> None:
     im.add_argument("--until", default=None, help="stop before this day (YYYY-MM-DD; default: now)")
     im.add_argument("--out", default="history", help="output folder")
     im.add_argument("--workers", type=int, default=4, help="parallel requests")
+    ib = imp_sub.add_parser("binance", help="Binance 1-second spot prices (data.binance.vision)")
+    ib.add_argument("--symbols", default="BTCUSDT", help="comma-separated Binance symbols, e.g. BTCUSDT,ETHUSDT")
+    ib.add_argument("--since", default="2026-02-01", help="first month to import (YYYY-MM-DD; rounded to the month)")
+    ib.add_argument("--until", default=None, help="stop before this day (YYYY-MM-DD; default: now)")
+    ib.add_argument("--out", default="history", help="output folder")
+
+    pcx = sub.add_parser("proxy-check", help="score Binance stand-ins against official strike/final prices")
+    pcx.add_argument("root", nargs="?", default="history")
+    pcx.add_argument("--series", default="btc-5m")
 
     bt = sub.add_parser("backtest", help="replay a recording through a strategy and the fill simulator")
     bt.add_argument("root", nargs="?", default="data")
@@ -333,6 +364,8 @@ def main(argv: list[str] | None = None) -> None:
         reprice_cmd(args)
     elif args.command == "import":
         import_cmd(args)
+    elif args.command == "proxy-check":
+        proxy_check(args)
     elif args.command == "backtest":
         backtest(args)
 
