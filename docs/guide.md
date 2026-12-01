@@ -59,9 +59,24 @@ official strike and final price. It works month by month: finished months
 already on disk are skipped, so rerunning it only fetches what is new. Gaps in
 coverage are real: Polymarket occasionally runs no markets for a few hours.
 
+Chainlink's own price history is not free, so Binance's 1-second prices stand
+in for it:
+
+```powershell
+uv run cbin import binance --symbols BTCUSDT --since 2026-02-01
+uv run cbin proxy-check history --series btc-5m
+```
+
+`import binance` downloads Binance's public archive (data.binance.vision),
+checking every file against Binance's published checksum. `proxy-check`
+rebuilds each market's strike and final price from Binance, following that
+market's rule, and compares them with the official values. It tries Binance's
+plain close and averages over the last few seconds, each shifted by up to 2
+seconds, and reports how often each one gets the outcome right.
+
 Order books cannot be imported (nobody publishes them after the fact), so
-backtests on imported history will be approximate. Planned next: Binance
-1-second prices as a stand-in for Chainlink, and Polymarket's trade history.
+backtests on imported history will be approximate. Planned next: Polymarket's
+trade history.
 
 ## Reading the calibration report
 
@@ -153,6 +168,7 @@ is cheap by at least `--min-edge` after fees, and holds to the end.
 | 2026-11-30 | Polymarket moved price feeds from RTDS to PolyBolt, which needs CLOB API credentials and a Chainlink Data Streams key. Recordings from about 13:49 UTC until the feed moved on 2026-12-01 have no Chainlink prices |
 | 2026-12-01 | PolyBolt also streams Chainlink's own 60-second average, the exact number TWAP markets settle on; it is now recorded as `chainlink-twap` |
 | 2026-12-01 | v3's strike, averaged from 1-second prices, matched Chainlink's own 60-second average at the window start to within 0.11 basis points (BTC) and 0.01 (ETH) |
+| 2026-12-01 | Binance as a Chainlink stand-in (Feb–Nov 2026, 71,286 BTC 5-minute markets with official prices): Binance's 1-second close averaged over 3–5 s gets the outcome right on 97.6% of TWAP markets and 96.9% of point markets, but only about 90% and 87% of close calls (official move under 2 bp). The median error in (final − strike) is 0.22 bp (TWAP) and 0.39 bp (point). Binance (USDT) sits 7–9 bp above Chainlink (USD), which cancels out in the outcome |
 | 2026-12-01 | Imported history: 95,569 BTC 5-minute markets from 2025-12-18 to 2026-12-01 (95% of windows; the rest never ran). Gamma's rules text marks markets from 2026-08-07 as TWAP and earlier ones as point-price. Official strike and final prices exist from 2026-02-19 (71,375 markets) and agree with every outcome |
 
 Still open: the exact fee formula, whether volatility is still underestimated
