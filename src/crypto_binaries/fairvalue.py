@@ -15,10 +15,16 @@ Inputs, all from the bus:
   spot and a per-asset EWMA volatility.
 - The shared ``BookStore``: UP-token best bid and ask.
 
-Strike rule: the first Chainlink tick stamped at or after the window start,
-and only if a tick stamped *before* the start was seen first. If the recorder
-joins a window late, that window is skipped rather than given a guessed
-strike.
+Strikes, both captured when the first Chainlink tick stamped at or after the
+window start arrives, and only if a tick stamped *before* the start was seen
+first (a window the recorder joined late is skipped, not given a guess):
+
+- ``point``: that first tick's price. Used by v1 and v2.
+- ``twap60``: the average of the ticks stamped in the 60 s up to and
+  including the start, which is how TWAP-rule markets actually settle (it
+  reproduced 68 of 69 recorded outcomes on 2026-12-01). Requires at least
+  45 ticks in that minute. Used by v3 for TWAP-rule markets; point-rule
+  markets keep the point strike.
 
 Times: ``tau`` uses the local clock, while oracle prices carry oracle
 timestamps. Local clock skew therefore shifts ``tau`` by the skew; keep NTP on.
@@ -41,23 +47,33 @@ from crypto_binaries.pricing import EwmaVol, digital_up_prob
 _NS = 1_000_000_000
 
 
+POINT = "point"
+TWAP60 = "twap60"
+
+
 @dataclass(frozen=True)
 class ModelSpec:
-    """One variant of the lognormal digital model. Only the vol estimate differs."""
+    """One variant of the lognormal digital model: a vol estimate and a strike rule."""
 
     id: str
     vol_halflife_s: float
     vol_horizon_s: float  # 0 = consecutive 1 s returns; >0 = overlapping returns over this horizon
+    strike_rule: str = POINT  # POINT | TWAP60 (TWAP60 applies to TWAP-rule markets only)
 
 
 MODELS: tuple[ModelSpec, ...] = (
     # Baseline: EWMA of 1 s Chainlink returns. Overconfident, because the
-    # Chainlink series is smoothed (README, 2026-11-30).
+    # Chainlink series is smoothed.
     ModelSpec("lognormal-v1", vol_halflife_s=300.0, vol_horizon_s=0.0),
     # Overlapping 30 s returns capture the smoothing; a longer half-life
     # offsets the extra noise from overlapping returns.
     ModelSpec("lognormal-v2", vol_halflife_s=600.0, vol_horizon_s=30.0),
+    # v2's volatility with the strike markets actually settle against: the
+    # 60 s Chainlink average before the window opens.
+    ModelSpec("lognormal-v3", vol_halflife_s=600.0, vol_horizon_s=30.0, strike_rule=TWAP60),
 )
+
+_MIN_STRIKE_TICKS_PER_S = 0.75  # TWAP strike needs >= 75% of the expected 1 Hz ticks
 
 
 @dataclass
@@ -71,9 +87,16 @@ class _Asset:
 @dataclass
 class _Market:
     meta: MarketMeta
-    strike: float = math.nan
+    strike: float = math.nan  # point strike
     strike_ts_ns: int = 0
+    strike_twap: float = math.nan  # 60 s average before the start
     saw_pre_start: bool = False
+
+    def strike_for(self, spec: ModelSpec) -> tuple[float, int]:
+        """The strike a model uses for this market, and the oracle time it is stamped with."""
+        if spec.strike_rule == TWAP60 and self.meta.settle_rule == "twap":
+            return self.strike_twap, self.meta.start_ns
+        return self.strike, self.strike_ts_ns
 
 
 class FairValuePredictor:
@@ -128,6 +151,15 @@ class FairValuePredictor:
                 m.saw_pre_start = True
             elif m.saw_pre_start:
                 m.strike, m.strike_ts_ns = tick.price, tick.ts_exch_ns
+                m.strike_twap = self._twap_strike(m.meta, asset)
+
+    def _twap_strike(self, meta: MarketMeta, asset: _Asset) -> float:
+        window_s = meta.twap_lookback_s if meta.twap_lookback_s > 0 else self.default_twap_s
+        lo = meta.start_ns - window_s * _NS
+        inside = [p for ts, p in asset.history if lo <= ts <= meta.start_ns]
+        if len(inside) < _MIN_STRIKE_TICKS_PER_S * window_s:
+            return math.nan
+        return sum(inside) / len(inside)
 
     # ---- prediction -----------------------------------------------------
 
@@ -146,11 +178,14 @@ class FairValuePredictor:
                 continue
             for spec in self.models:
                 vol = asset.vols[spec.id]
-                if vol.samples >= self.min_vol_samples:
-                    out.append(self._price(spec.id, vol.sigma, m, asset, now_ns))
+                strike, strike_ts = m.strike_for(spec)
+                if vol.samples >= self.min_vol_samples and not math.isnan(strike):
+                    out.append(self._price(spec.id, vol.sigma, strike, strike_ts, m, asset, now_ns))
         return out
 
-    def _price(self, model_id: str, sigma: float, m: _Market, asset: _Asset, now_ns: int) -> Prediction:
+    def _price(
+        self, model_id: str, sigma: float, strike: float, strike_ts: int, m: _Market, asset: _Asset, now_ns: int
+    ) -> Prediction:
         meta = m.meta
         tau = (meta.end_ns - now_ns) / _NS
         window_s = meta.twap_lookback_s if meta.twap_lookback_s > 0 else self.default_twap_s
@@ -159,10 +194,10 @@ class FairValuePredictor:
             window_start = meta.end_ns - window_s * _NS
             inside = [p for ts, p in asset.history if window_start <= ts <= now_ns]
             realized = sum(inside) / len(inside) if inside else asset.price
-        p_point = digital_up_prob(asset.price, m.strike, sigma, tau)
+        p_point = digital_up_prob(asset.price, strike, sigma, tau)
         p_twap = digital_up_prob(
             asset.price,
-            m.strike,
+            strike,
             sigma,
             tau,
             twap_s=window_s,
@@ -180,8 +215,8 @@ class FairValuePredictor:
             settle_rule=meta.settle_rule,
             ts_recv_ns=now_ns,
             tau_s=tau,
-            strike=m.strike,
-            strike_ts_ns=m.strike_ts_ns,
+            strike=strike,
+            strike_ts_ns=strike_ts,
             spot=asset.price,
             spot_ts_ns=asset.ts_ns,
             sigma=sigma,
