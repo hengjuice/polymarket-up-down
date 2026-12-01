@@ -206,6 +206,23 @@ def reprice_cmd(args: argparse.Namespace) -> None:
     print(f"Compare the models with: uv run cbin calibrate {res.out}")
 
 
+def import_cmd(args: argparse.Namespace) -> None:
+    from datetime import datetime, timezone
+
+    from crypto_binaries.history.markets import format_summary, import_markets
+
+    def day(text: str) -> datetime:
+        return datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+
+    series = [SeriesSpec.parse(s) for s in args.series.split(",") if s.strip()]
+    until = day(args.until) if args.until else None
+    log.info("importing %s markets since %s into %s", ",".join(s.key for s in series), args.since, args.out)
+    summaries = import_markets(
+        args.out, series, day(args.since), until, workers=args.workers, progress=log.info
+    )
+    print(format_summary(summaries))
+
+
 def backtest(args: argparse.Namespace) -> None:
     from crypto_binaries.backtest import BacktestConfig, format_report, run_backtest
     from crypto_binaries.sim import QUEUE_MODES, FeeModel
@@ -271,6 +288,15 @@ def main(argv: list[str] | None = None) -> None:
     rp.add_argument("--series", default=None, help="comma-separated series (default: all recorded)")
     rp.add_argument("--every", type=float, default=5.0, help="seconds between predictions")
 
+    imp = sub.add_parser("import", help="import past data into a folder in the recorder's format")
+    imp_sub = imp.add_subparsers(dest="what", required=True)
+    im = imp_sub.add_parser("markets", help="past markets, outcomes and official strike/final prices (Gamma)")
+    im.add_argument("--series", default="btc-5m", help="comma-separated series, e.g. btc-5m,eth-5m,btc-15m")
+    im.add_argument("--since", default="2025-12-01", help="first month to import (YYYY-MM-DD; rounded to the month)")
+    im.add_argument("--until", default=None, help="stop before this day (YYYY-MM-DD; default: now)")
+    im.add_argument("--out", default="history", help="output folder")
+    im.add_argument("--workers", type=int, default=4, help="parallel requests")
+
     bt = sub.add_parser("backtest", help="replay a recording through a strategy and the fill simulator")
     bt.add_argument("root", nargs="?", default="data")
     bt.add_argument("--series", default="btc-5m", help="comma-separated series to replay")
@@ -305,6 +331,8 @@ def main(argv: list[str] | None = None) -> None:
         calibrate(args)
     elif args.command == "reprice":
         reprice_cmd(args)
+    elif args.command == "import":
+        import_cmd(args)
     elif args.command == "backtest":
         backtest(args)
 

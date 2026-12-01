@@ -101,26 +101,40 @@ def _resolve_scope(root: Path, flt: StreamFilter) -> _Scope:
     return scope
 
 
+# Small tables are read whole and sorted, so their files may be laid out in any
+# order (imported history is split by month and series, not by time).
+_SMALL_TABLES = (MarketMeta, Resolution)
+
+
 def _iter_table(root: Path, cls: type, priority: int, flt: StreamFilter, scope: _Scope) -> Iterator[Item]:
+    if cls in _SMALL_TABLES:
+        items = [item for path in _ordered_files(root / cls.TABLE) for item in _read_file(path, cls, priority, flt, scope)]
+        items.sort(key=lambda item: item[0])
+        yield from items
+        return
+    for path in _ordered_files(root / cls.TABLE):
+        yield from _read_file(path, cls, priority, flt, scope)
+
+
+def _read_file(path: Path, cls: type, priority: int, flt: StreamFilter, scope: _Scope) -> Iterator[Item]:
     defaults = _defaults(cls)
     names = list(defaults)
-    for path in _ordered_files(root / cls.TABLE):
-        try:
-            table = pq.ParquetFile(path).read()
-        except Exception:  # noqa: BLE001 - file still being written
-            continue
-        table = _apply_filters(table, cls, flt, scope)
-        if table.num_rows == 0:
-            continue
-        table = table.sort_by("ts_recv_ns")
-        present = set(table.column_names)
-        columns = {n: table.column(n).to_pylist() for n in names if n in present}
-        for i in range(table.num_rows):
-            kwargs = {}
-            for n in names:
-                v = columns[n][i] if n in columns else None
-                kwargs[n] = defaults[n] if v is None else v
-            yield kwargs["ts_recv_ns"], priority, cls(**kwargs)
+    try:
+        table = pq.ParquetFile(path).read()
+    except Exception:  # noqa: BLE001 - file still being written
+        return
+    table = _apply_filters(table, cls, flt, scope)
+    if table.num_rows == 0:
+        return
+    table = table.sort_by("ts_recv_ns")
+    present = set(table.column_names)
+    columns = {n: table.column(n).to_pylist() for n in names if n in present}
+    for i in range(table.num_rows):
+        kwargs = {}
+        for n in names:
+            v = columns[n][i] if n in columns else None
+            kwargs[n] = defaults[n] if v is None else v
+        yield kwargs["ts_recv_ns"], priority, cls(**kwargs)
 
 
 def _apply_filters(table: pa.Table, cls: type, flt: StreamFilter, scope: _Scope) -> pa.Table:
