@@ -1,4 +1,4 @@
-"""Command line: ``cbin record``, ``cbin inspect``, ``cbin calibrate`` and ``cbin backtest``."""
+"""Command line: ``cbin record``, ``inspect``, ``calibrate``, ``reprice`` and ``backtest``."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import contextlib
 import logging
+import math
 import sys
 import time
 from pathlib import Path
@@ -129,6 +130,17 @@ def _report(stats, books, sink, registry, feeds, market_feeds, predictor, interv
     )
     for line in lines:
         log.info("  %s", line)
+    now_ns = time.time_ns()
+    for feed in feeds:
+        silent_s = (now_ns - feed.last_msg_ns) / 1e9 if feed.last_msg_ns else math.inf
+        if silent_s > 60 or feed.parse_errors:
+            log.warning(
+                "%s: %s (connected %d times, %d rejected or unreadable messages)",
+                feed.name,
+                "no data yet" if math.isinf(silent_s) else f"last message {silent_s:.0f} s ago",
+                feed.connects,
+                feed.parse_errors,
+            )
 
 
 def inspect(args: argparse.Namespace) -> None:
@@ -167,6 +179,27 @@ def calibrate(args: argparse.Namespace) -> None:
         raise SystemExit(f"{root} does not exist")
     models = [m.strip() for m in args.models.split(",") if m.strip()] if args.models else None
     print(report(load_scored(root, models=models)))
+
+
+def reprice_cmd(args: argparse.Namespace) -> None:
+    from crypto_binaries.reprice import reprice, resolve_models
+
+    root = Path(args.root)
+    if not root.exists():
+        raise SystemExit(f"{root} does not exist")
+    out = Path(args.out) if args.out else root.with_name(root.name + "-repriced")
+    try:
+        models = resolve_models([m.strip() for m in args.models.split(",") if m.strip()] if args.models else None)
+        series = tuple(s.strip() for s in args.series.split(",") if s.strip()) if args.series else ()
+        log.info("repricing %s with %s -> %s", root, ", ".join(m.id for m in models), out)
+        res = reprice(root, out, models=models, series=series, every_s=args.every)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    print(
+        f"Replayed {res.events_replayed:,} events in {res.wall_s:.0f} s: "
+        f"{res.predictions:,} predictions on {res.markets} markets ({res.resolutions} resolved) -> {res.out}"
+    )
+    print(f"Compare the models with: uv run cbin calibrate {res.out}")
 
 
 def backtest(args: argparse.Namespace) -> None:
@@ -227,11 +260,18 @@ def main(argv: list[str] | None = None) -> None:
     cal.add_argument("--models", default=None,
                      help="comma-separated model ids to compare (default: every model in the log)")
 
+    rp = sub.add_parser("reprice", help="re-run fair-value models over a recording, for calibrate")
+    rp.add_argument("root", nargs="?", default="data")
+    rp.add_argument("--out", default=None, help="output folder (default: <root>-repriced); must be new or empty")
+    rp.add_argument("--models", default=None, help="comma-separated model ids (default: all)")
+    rp.add_argument("--series", default=None, help="comma-separated series (default: all recorded)")
+    rp.add_argument("--every", type=float, default=5.0, help="seconds between predictions")
+
     bt = sub.add_parser("backtest", help="replay a recording through a strategy and the fill simulator")
     bt.add_argument("root", nargs="?", default="data")
     bt.add_argument("--series", default="btc-5m", help="comma-separated series to replay")
     bt.add_argument("--strategy", default="fair-value-taker", choices=["fair-value-taker"])
-    bt.add_argument("--model", default="lognormal-v2", help="fair-value model id")
+    bt.add_argument("--model", default="lognormal-v3", help="fair-value model id")
     bt.add_argument("--min-edge", type=float, default=0.03, help="minimum edge in $ per share after fees")
     bt.add_argument("--stake", type=float, default=50.0, help="$ per event")
     bt.add_argument("--latency-ms", default="150",
@@ -258,6 +298,8 @@ def main(argv: list[str] | None = None) -> None:
         inspect(args)
     elif args.command == "calibrate":
         calibrate(args)
+    elif args.command == "reprice":
+        reprice_cmd(args)
     elif args.command == "backtest":
         backtest(args)
 

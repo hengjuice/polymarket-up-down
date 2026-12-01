@@ -57,6 +57,7 @@ class StreamFilter:
     series: frozenset[str] | None = None  # e.g. {"btc-5m"}; None = everything recorded
     start_ns: int | None = None
     end_ns: int | None = None
+    up_book_only: bool = False  # replay only UP-token books (enough for the UP mid; halves the rows)
 
 
 @dataclass
@@ -67,6 +68,7 @@ class _Scope:
     tokens: set[str] | None = None
     slugs: set[str] | None = None
     series: set[str] | None = None
+    book_tokens: set[str] | None = None  # None = every token's book
 
 
 def load_stream(root: str | Path, flt: StreamFilter | None = None) -> Iterator[Item]:
@@ -80,17 +82,22 @@ def load_stream(root: str | Path, flt: StreamFilter | None = None) -> Iterator[I
 
 
 def _resolve_scope(root: Path, flt: StreamFilter) -> _Scope:
-    if flt.series is None:
+    if flt.series is None and not flt.up_book_only:
         return _Scope()
     markets = read_table(root, "markets").table
-    scope = _Scope(assets=set(), tokens=set(), slugs=set(), series=set(flt.series))
-    if markets is None:
-        return scope
-    for row in markets.to_pylist():
-        if row["series"] in flt.series:
-            scope.assets.add(row["asset"])
-            scope.tokens.update((row["up_token"], row["down_token"]))
-            scope.slugs.add(row["slug"])
+    rows = markets.to_pylist() if markets is not None else []
+    scope = _Scope()
+    if flt.series is not None:
+        scope = _Scope(assets=set(), tokens=set(), slugs=set(), series=set(flt.series))
+        for row in rows:
+            if row["series"] in flt.series:
+                scope.assets.add(row["asset"])
+                scope.tokens.update((row["up_token"], row["down_token"]))
+                scope.slugs.add(row["slug"])
+        scope.book_tokens = set(scope.tokens)
+    if flt.up_book_only:
+        ups = {row["up_token"] for row in rows if flt.series is None or row["series"] in flt.series}
+        scope.book_tokens = ups
     return scope
 
 
@@ -126,12 +133,12 @@ def _apply_filters(table: pa.Table, cls: type, flt: StreamFilter, scope: _Scope)
         mask = upper if mask is None else pc.and_(mask, upper)
     if mask is not None:
         table = table.filter(mask)
+    if cls is BookEvent and scope.book_tokens is not None:
+        return table.filter(pc.is_in(table.column("asset_id"), pa.array(sorted(scope.book_tokens))))
     if scope.series is None:
         return table
     if cls is MarketMeta:
         return table.filter(pc.is_in(table.column("series"), pa.array(sorted(scope.series))))
-    if cls is BookEvent:
-        return table.filter(pc.is_in(table.column("asset_id"), pa.array(sorted(scope.tokens))))
     if cls is Resolution:
         return table.filter(pc.is_in(table.column("slug"), pa.array(sorted(scope.slugs))))
     if cls is PriceTick:
