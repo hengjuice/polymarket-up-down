@@ -78,7 +78,8 @@ have been filled at, after delay, queue position and fees.
 | `cbin proxy-check` | Scores Binance-based stand-ins for Chainlink against the official strike and final prices |
 | `cbin import trades` | Downloads every Polymarket trade of imported markets (`--every 16` samples 1 market in 16) |
 | `cbin grade-history` | Grades the model over imported history against the market's own trade prices |
-| `cbin backtest` | Replays a recording through a strategy. `--latency-ms 0,150,500` compares order delays |
+| `cbin backtest` | Replays a recording through a strategy. `--set min_edge=0.05` changes a setting; `--latency-ms 0,150,500` compares order delays |
+| `cbin strategies` | Lists the strategies and their settings |
 
 Every option is listed by `uv run cbin <command> --help`.
 
@@ -103,5 +104,7 @@ Every option is listed by `uv run cbin <command> --help`.
 
 ## More
 
-[docs/guide.md](docs/guide.md) has the details: each feed, the files written
-to `data/`, how to read the reports, how to write a strategy, and a glossary.
+- [docs/guide.md](docs/guide.md): each feed, the files written to `data/`, how
+  to read the reports, findings so far, and a glossary.
+- [docs/extending.md](docs/extending.md): how the code is organised, and how to
+  add a venue, an instrument, a strategy, or paper trading.

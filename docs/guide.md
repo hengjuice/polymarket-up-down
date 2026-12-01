@@ -147,28 +147,19 @@ The fill simulator models what usually makes backtests too optimistic:
 
 ## Writing a strategy
 
-Subclass `Strategy` and use only the `Context` it is given, so the same code
-runs in backtests and, later, live:
+A strategy is a `Strategy` subclass that uses only the `Context` it is given,
+so the same code runs in backtests and, later, in paper trading. Its settings
+are a small dataclass, which the command line fills from `--set key=value`:
 
-```python
-from crypto_binaries.strategy import Context, Strategy
-
-
-class MyStrategy(Strategy):
-    name = "my-strategy"
-
-    def start(self, ctx: Context) -> None:
-        self.ctx = ctx
-        ctx.every(1.0, self.on_timer)
-
-    def on_timer(self, now_ns: int) -> None:
-        for market in self.ctx.markets.values():
-            ask = self.ctx.best_ask(market.up_token)
-            # self.ctx.buy(market.up_token, price=ask, size=10)
+```powershell
+uv run cbin strategies                                       # list strategies and settings
+uv run cbin backtest data --set min_edge=0.05 --set stake=25 # change settings
 ```
 
 The reference strategy, `fair-value-taker`, buys whichever side the model says
-is cheap by at least `--min-edge` after fees, and holds to the end.
+is cheap by at least `min_edge` after fees, and holds to the end.
+[extending.md](extending.md#add-a-strategy) shows how to write and register a
+new one.
 
 ## Findings so far
 
@@ -197,21 +188,21 @@ after fixing the rule, and this computer's clock accuracy (keep Windows Time on)
 
 ```text
 src/crypto_binaries/
-├── events.py, bus.py    typed events and the event bus
-├── feeds/               one file per data source
-├── markets/             market discovery and outcomes
-├── book.py              order-book rebuilding
-├── record/              writing and reading Parquet
-├── pricing.py           probability formula, volatility
-├── fairvalue.py         live predictor and model definitions
-├── calibration.py       prediction scoring
-├── replay.py            replay engine
-├── sim/                 fill simulator and portfolio
-├── strategy.py          strategy interface
-├── strategies/          strategies
-├── backtest.py          backtest runner and report
-└── cli.py               the cbin command
+├── core/           events, event bus, clock, time helpers, credentials
+├── venues/         one folder per data source: live feed + history download
+├── instruments/    what is traded: Up or Down series and market discovery
+├── marketdata/     order books, feed statistics
+├── models/         probability formulas, live predictor
+├── strategies/     strategy interface, registry, strategies
+├── execution/      orders, fees, portfolio, fill simulator
+├── engine/         recorder, replay, backtest, reprice
+├── research/       calibration, proxy check, history grading
+├── storage/        Parquet writer and reader
+└── cli/            the cbin command, one file per group
 ```
+
+[extending.md](extending.md) explains each folder and how to add a venue, an
+instrument, a strategy, historical backtests and paper trading.
 
 ## Glossary
 
