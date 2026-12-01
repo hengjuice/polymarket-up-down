@@ -74,9 +74,27 @@ market's rule, and compares them with the official values. It tries Binance's
 plain close and averages over the last few seconds, each shifted by up to 2
 seconds, and reports how often each one gets the outcome right.
 
+To grade the model over the imported year, add Polymarket's trades (the
+market's own price at each moment) and run the grader:
+
+```powershell
+uv run cbin import trades --series btc-5m --since 2026-02-01 --every 16
+uv run cbin grade-history history --series btc-5m
+```
+
+`import trades` fetches every trade of each imported market from Polymarket's
+Data API. A 5-minute market has 1,000–4,000 trades and the API serves about
+1.5 markets a second, so `--every 16` (1 market in 16, about 4,400 markets for
+Feb–Nov) keeps it under an hour and is plenty for grading. `grade-history` prices every graded market every 10 s from 290 s to
+10 s before the end with v3's formula, using the official strike and Binance's
+5 s average scaled to match that strike at the window start. It compares the
+model with the last trade price (ignored if older than 30 s) against the
+official outcome, overall, by time left, by settlement rule and by month.
+Close calls (official move under 2 bp) are shown separately, because the
+Binance stand-in decides about 1 in 10 of them the wrong way.
+
 Order books cannot be imported (nobody publishes them after the fact), so
-backtests on imported history will be approximate. Planned next: Polymarket's
-trade history.
+trading backtests on imported history can only be approximate.
 
 ## Reading the calibration report
 
@@ -169,6 +187,7 @@ is cheap by at least `--min-edge` after fees, and holds to the end.
 | 2026-12-01 | PolyBolt also streams Chainlink's own 60-second average, the exact number TWAP markets settle on; it is now recorded as `chainlink-twap` |
 | 2026-12-01 | v3's strike, averaged from 1-second prices, matched Chainlink's own 60-second average at the window start to within 0.11 basis points (BTC) and 0.01 (ETH) |
 | 2026-12-01 | Binance as a Chainlink stand-in (Feb–Nov 2026, 71,286 BTC 5-minute markets with official prices): Binance's 1-second close averaged over 3–5 s gets the outcome right on 97.6% of TWAP markets and 96.9% of point markets, but only about 90% and 87% of close calls (official move under 2 bp). The median error in (final − strike) is 0.22 bp (TWAP) and 0.39 bp (point). Binance (USDT) sits 7–9 bp above Chainlink (USD), which cancels out in the outcome |
+| 2026-12-01 | Year-long grade (`grade-history`, 4,444 BTC 5-minute markets Feb–Nov, 1 in 16, 128k moments): v3's formula with the Binance stand-in is 4.1% worse than the market's last trade overall, the same gap as live v3 against the order-book mid. Away from close calls it is nearly level (−0.8%); with 2–5 minutes left −1.7%. It falls far behind in the last minute (−19% to −49%), where the stand-in's small errors decide the outcome, so that part says more about Binance than about the model (live v3 with real Chainlink beat the market there). Stable month to month (−1.4% to −8.9%) |
 | 2026-12-01 | Imported history: 95,569 BTC 5-minute markets from 2025-12-18 to 2026-12-01 (95% of windows; the rest never ran). Gamma's rules text marks markets from 2026-08-07 as TWAP and earlier ones as point-price. Official strike and final prices exist from 2026-02-19 (71,375 markets) and agree with every outcome |
 
 Still open: the exact fee formula, whether volatility is still underestimated
