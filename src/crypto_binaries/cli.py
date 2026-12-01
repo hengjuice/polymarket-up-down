@@ -13,6 +13,7 @@ from pathlib import Path
 
 from crypto_binaries.book import BookStore
 from crypto_binaries.bus import Bus
+from crypto_binaries.credentials import MissingCredentials, load_dotenv
 from crypto_binaries.events import BookEvent, MarketMeta
 from crypto_binaries.fairvalue import FairValuePredictor
 from crypto_binaries.feeds import UNDERLYING_FEEDS, PolymarketMarketFeed
@@ -43,7 +44,10 @@ async def record(args: argparse.Namespace) -> None:
     stop = asyncio.Event()
     sink_stop = asyncio.Event()
     tasks: list[asyncio.Task] = []
-    feeds = [UNDERLYING_FEEDS[name](bus, assets) for name in feed_names]
+    try:
+        feeds = [UNDERLYING_FEEDS[name](bus, assets) for name in feed_names]
+    except MissingCredentials as exc:
+        raise SystemExit(str(exc)) from exc
     for feed in feeds:
         tasks.append(asyncio.create_task(feed.run(stop), name=feed.name))
 
@@ -292,6 +296,7 @@ def main(argv: list[str] | None = None) -> None:
     logging.getLogger("websockets").setLevel(logging.WARNING)
 
     if args.command == "record":
+        load_dotenv()
         with contextlib.suppress(KeyboardInterrupt):
             asyncio.run(record(args))
     elif args.command == "inspect":
