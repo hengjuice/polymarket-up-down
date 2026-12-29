@@ -6,7 +6,9 @@ coverage, at moments every 10 s from 290 s to 10 s before the end:
 - strike: the official one (Gamma's ``priceToBeat``), exactly;
 - current price: Binance's close averaged over 5 s, scaled so that at the
   window start it equals the official strike. This removes the USDT/USD offset
-  market by market and leaves Binance's moves as a stand-in for Chainlink's;
+  market by market and leaves Binance's moves as a stand-in for Chainlink's.
+  ``price`` picks which moment is used (see ``PRICES``): ``late`` is what v3
+  sees live, ``latest`` is what v4 aims for;
 - volatility: like v3, from overlapping 30 s moves over the previous 20 minutes;
 - model: v3's formula, under each market's own settlement rule (point or
   60 s TWAP, using the stand-in's average so far inside the last minute);
@@ -42,6 +44,11 @@ STALE_TRADE_S = 30
 CLOSE_CALL_BP = 2.0
 TAU_BUCKETS = [(0, 30), (30, 60), (60, 120), (120, 300)]
 MIN_MARKETS = 50
+PRICES = {  # name -> (seconds averaged, seconds late, description)
+    "smoothed": (SMOOTH_S, 0, "Binance 5 s average"),
+    "late": (SMOOTH_S, 2, "Binance 5 s average, 2 s late (like v3 live)"),
+    "latest": (1, 0, "Binance's latest price (like v4)"),
+}
 
 _erfc = np.frompyfunc(math.erfc, 1, 1)
 
@@ -62,15 +69,18 @@ class Graded:
     slug: np.ndarray
     markets_considered: int
     markets_graded: int
+    price: str = "smoothed"
 
 
-def grade(root: str | Path, series: str, asset: str) -> Graded:
+def grade(root: str | Path, series: str, asset: str, price: str = "smoothed") -> Graded:
+    spot_avg_s, late_s, _ = PRICES[price]
     root = Path(root)
     markets = _load_markets(root, series)
     trades = _load_trades(root, series)
     t0, secs = load_seconds(root, asset)
 
     s = _trailing_mean(secs, SMOOTH_S)
+    spots = _trailing_mean(secs, spot_avg_s)
     cum_s = np.concatenate(([0.0], np.cumsum(np.nan_to_num(s))))
     logs = np.log(s)
     r = np.full_like(logs, np.nan)
@@ -97,7 +107,7 @@ def grade(root: str | Path, series: str, asset: str) -> Graded:
             continue
         scale = m["strike"] / anchor
         t = end - TAUS
-        spot = s[idx(t)] * scale
+        spot = spots[idx(t) - late_s] * scale
         var_rate = (cum_r2[idx(t) + 1] - cum_r2[idx(t) - VOL_WINDOW_S + 1]) / VOL_WINDOW_S / VOL_HORIZON_S
         sigma = np.sqrt(var_rate)
         p = _probability(spot, m["strike"], sigma, TAUS.astype(float), twap_rule,
@@ -121,6 +131,7 @@ def grade(root: str | Path, series: str, asset: str) -> Graded:
         tau=np.concatenate(rows["tau"]), p_model=np.concatenate(rows["p_model"]),
         p_market=np.concatenate(rows["p_market"]), y=np.array(rows["y"], dtype=float),
         slug=np.array(rows["slug"]), markets_considered=considered, markets_graded=graded,
+        price=price,
     )
 
 
@@ -233,7 +244,7 @@ def report(g: Graded) -> str:
     lines = [
         f"Graded {g.markets_graded:,} of {g.markets_considered:,} markets with official prices "
         f"({int(quoted.sum()):,} moments with a trade in the previous {STALE_TRADE_S} s, {n_markets:,} markets).",
-        "Model: v3 formula; strike official; current price = Binance 5 s average scaled to the official strike.",
+        f"Model: v3 formula; strike official; current price = {PRICES[g.price][2]}, scaled to the official strike.",
         "Market: last trade price. Outcome: official.",
     ]
     if n_markets < MIN_MARKETS:

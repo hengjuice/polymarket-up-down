@@ -105,7 +105,7 @@ def test_every_model_priced_at_the_same_instant_with_its_own_vol():
     _feed_path(bus, START // S + 1, START // S + 60)
 
     preds = predictor.predict(START + 90 * S)
-    assert sorted(p.model for p in preds) == ["lognormal-v1", "lognormal-v2", "lognormal-v3"]
+    assert sorted(p.model for p in preds) == ["lognormal-v1", "lognormal-v2", "lognormal-v3"]  # v4 needs exchange prices
     v1, v2, v3 = sorted(preds, key=lambda p: p.model)
     assert v1.ts_recv_ns == v2.ts_recv_ns and v1.strike == v2.strike and v1.spot == v2.spot
     # The zig-zag path mean-reverts every second: big 1 s returns, tiny 30 s returns.

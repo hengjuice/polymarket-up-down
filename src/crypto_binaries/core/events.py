@@ -142,8 +142,8 @@ class Prediction(msgspec.Struct, frozen=True):
     tau_s: float  # seconds to the end of the window
     strike: float  # Chainlink price at the window start
     strike_ts_ns: int  # oracle timestamp of the tick used as the strike
-    spot: float  # latest Chainlink price
-    spot_ts_ns: int  # oracle timestamp of ``spot``
+    spot: float  # price used: latest Chainlink tick, or v4's estimate of it now
+    spot_ts_ns: int  # oracle timestamp of ``spot`` (v4: the decision time)
     sigma: float  # log-vol per sqrt-second
     twap_window_s: int
     realized_avg: float  # mean oracle price inside the TWAP window so far (NaN before it)
