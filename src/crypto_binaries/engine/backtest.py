@@ -1,10 +1,10 @@
 """Run a strategy over a recording and report what it would have made.
 
 ``run_backtest`` wires the pieces together: replayed data goes onto a bus,
-the order book is rebuilt, the strategy trades through a ``Context`` backed by
-the fill simulator, and a portfolio books every fill and settlement. Along the
-way it samples equity (for drawdown) and fill markouts (for adverse
-selection: how the price moved against a fill a few seconds later).
+the order book is rebuilt, and a ``Desk`` (``engine/desk.py``, shared with
+paper trading) runs the strategy against the fill simulator and keeps the
+account. Along the way it samples equity (for drawdown) and fill markouts (for
+adverse selection: how the price moved against a fill a few seconds later).
 """
 
 from __future__ import annotations
@@ -18,12 +18,12 @@ from crypto_binaries.marketdata.book import BookStore
 from crypto_binaries.core.bus import Bus
 from crypto_binaries.core.events import BookEvent
 from crypto_binaries.core.clock import SimLoop
+from crypto_binaries.engine.desk import Desk
 from crypto_binaries.engine.replay import StreamFilter, load_stream
-from crypto_binaries.execution.simulator import SimExchange
 from crypto_binaries.execution.fees import FeeModel
-from crypto_binaries.execution.orders import BUY, CANCELLED, REJECTED, Fill, Order
-from crypto_binaries.execution.portfolio import EventLedger, Portfolio
-from crypto_binaries.strategies.base import Context, Strategy
+from crypto_binaries.execution.orders import CANCELLED, REJECTED, Fill, Order
+from crypto_binaries.execution.portfolio import EventLedger
+from crypto_binaries.strategies.base import Strategy
 
 
 @dataclass(frozen=True)
@@ -63,28 +63,11 @@ def run_backtest(strategy: Strategy, cfg: BacktestConfig) -> BacktestResult:
     loop = SimLoop(bus)
     books = BookStore()
     bus.subscribe(books, BookEvent)  # first, so everyone below reads the updated book
-    exchange = SimExchange(bus, loop, books, latency_ms=cfg.latency_ms, queue=cfg.queue, fees=cfg.fees)
-    portfolio = Portfolio(bus, cfg.start_cash)
-    exchange.on_fill(portfolio.apply_fill)
-
-    markouts: dict[float, list[float]] = {h: [] for h in cfg.markout_s}
-
-    def schedule_markouts(fill: Fill) -> None:
-        for horizon in cfg.markout_s:
-            def sample(_: int, f: Fill = fill, h: float = horizon) -> None:
-                book = books.books.get(f.token)
-                mid = book.mid() if book else math.nan
-                if not math.isnan(mid):
-                    markouts[h].append(mid - f.price if f.side == BUY else f.price - mid)
-            loop.call_at(fill.ts_ns + int(horizon * 1e9), sample)
-
-    exchange.on_fill(schedule_markouts)
-
-    equity: list[tuple[int, float]] = []
-    loop.every(cfg.equity_every_s, lambda t: equity.append((t, portfolio.equity(books))))
-
-    ctx = Context(bus, loop, exchange, portfolio, books)
-    strategy.start(ctx)
+    desk = Desk(
+        bus, loop, books, latency_ms=cfg.latency_ms, queue=cfg.queue, start_cash=cfg.start_cash, fees=cfg.fees,
+        markout_s=cfg.markout_s, equity_every_s=cfg.equity_every_s,
+    )
+    desk.start(strategy)
 
     first_ns = None
 
@@ -101,18 +84,18 @@ def run_backtest(strategy: Strategy, cfg: BacktestConfig) -> BacktestResult:
             yield item
 
     loop.run(tracked())
-    final_equity = portfolio.equity(books)
-    equity.append((loop.now_ns, final_equity))
+    final_equity = desk.value()
+    desk.equity.append((loop.now_ns, final_equity))
     return BacktestResult(
         config=cfg,
         strategy=strategy,
-        orders=list(exchange.orders.values()),
-        fills=list(exchange.fills),
-        ledgers=list(portfolio.ledgers.values()),
-        equity=equity,
-        markouts=markouts,
+        orders=list(desk.exchange.orders.values()),
+        fills=list(desk.exchange.fills),
+        ledgers=list(desk.portfolio.ledgers.values()),
+        equity=desk.equity,
+        markouts=desk.markouts,
         final_equity=final_equity,
-        open_positions=portfolio.open_positions(),
+        open_positions=desk.portfolio.open_positions(),
         events_replayed=loop.events,
         first_ns=first_ns or 0,
         last_ns=loop.now_ns,
@@ -141,15 +124,20 @@ class Summary:
     markout: dict[float, float]  # horizon -> mean $ per share
 
 
+def max_drawdown(equity: list[tuple[int, float]]) -> float:
+    """Largest fall from a previous high, in $."""
+    peak, worst = -math.inf, 0.0
+    for _, value in equity:
+        peak = max(peak, value)
+        worst = max(worst, peak - value)
+    return worst
+
+
 def summarize(res: BacktestResult) -> Summary:
     ordered = sum(o.size for o in res.orders if o.status != REJECTED)
     filled = sum(o.filled for o in res.orders)
     resolved = [l for l in res.ledgers if l.resolved]
     wins = sum(1 for l in resolved if l.total > 0)
-    peak, max_dd = -math.inf, 0.0
-    for _, value in res.equity:
-        peak = max(peak, value)
-        max_dd = max(max_dd, peak - value)
     return Summary(
         latency_ms=res.config.latency_ms,
         queue=res.config.queue,
@@ -163,7 +151,7 @@ def summarize(res: BacktestResult) -> Summary:
         pnl_resolved=sum(l.total for l in resolved),
         fees=sum(l.fees for l in res.ledgers),
         pnl_total=res.final_equity - res.config.start_cash,
-        max_drawdown=max_dd,
+        max_drawdown=max_drawdown(res.equity),
         markout={h: (sum(v) / len(v) if v else math.nan) for h, v in res.markouts.items()},
     )
 
@@ -206,15 +194,7 @@ def format_report(results: list[BacktestResult]) -> str:
 
     lines.append("")
     lines.append(f"Events traded in the first run ({first.config.latency_ms:g} ms, {first.config.queue}):")
-    lines.append(f"  {'event':<30}{'bought':<16}{'avg px':>8}{'fees':>8}{'outcome':>9}{'P&L $':>9}")
-    for ledger in sorted(first.ledgers, key=lambda l: l.slug):
-        bought = ", ".join(f"{sh:.1f} {side}" for side, sh in (ledger.shares_bought or {}).items()) or "-"
-        shares = sum((ledger.shares_bought or {}).values())
-        avg = ledger.cash_spent / shares if shares else math.nan
-        outcome = ledger.outcome if ledger.resolved else "open"
-        lines.append(
-            f"  {ledger.slug:<30}{bought:<16}{avg:>8.3f}{ledger.fees:>8.2f}{outcome:>9}{ledger.total:>9.2f}"
-        )
+    lines += event_table(first.ledgers)
     cancelled = [o for o in first.orders if o.status == CANCELLED and o.filled == 0]
     rejected = [o for o in first.orders if o.status == REJECTED]
     if cancelled or rejected:
@@ -231,6 +211,20 @@ def format_report(results: list[BacktestResult]) -> str:
     return "\n".join(lines)
 
 
+def event_table(ledgers: list[EventLedger]) -> list[str]:
+    """One line per event traded."""
+    lines = [f"  {'event':<30}{'bought':<16}{'avg px':>8}{'fees':>8}{'outcome':>9}{'P&L $':>9}"]
+    for ledger in sorted(ledgers, key=lambda x: x.slug):
+        bought = ", ".join(f"{sh:.1f} {side}" for side, sh in (ledger.shares_bought or {}).items()) or "-"
+        shares = sum((ledger.shares_bought or {}).values())
+        avg = ledger.cash_spent / shares if shares else math.nan
+        outcome = ledger.outcome if ledger.resolved else "open"
+        lines.append(
+            f"  {ledger.slug:<30}{bought:<16}{avg:>8.3f}{ledger.fees:>8.2f}{outcome:>9}{ledger.total:>9.2f}"
+        )
+    return lines
+
+
 def _pct(x: float) -> str:
     return "-" if math.isnan(x) else f"{x:.0%}"
 
@@ -239,4 +233,5 @@ def _cents(x: float) -> str:
     return "-" if math.isnan(x) else f"{x * 100:+.2f}"
 
 
-__all__ = ["BacktestConfig", "BacktestResult", "Summary", "format_report", "run_backtest", "summarize"]
+__all__ = ["BacktestConfig", "BacktestResult", "Summary", "event_table", "format_report", "max_drawdown",
+           "run_backtest", "summarize"]

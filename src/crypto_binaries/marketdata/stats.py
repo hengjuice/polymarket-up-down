@@ -13,6 +13,9 @@ from typing import Any
 from crypto_binaries.core.events import BookEvent, PriceTick, Trade
 
 _TRACKED = (PriceTick, Trade, BookEvent)
+# Direct exchange feeds normally take 0.05-0.4 s. When even the fastest message
+# of several venues falls outside this range, it is the local clock that is off.
+_PLAUSIBLE_MS = (-50.0, 700.0)
 
 
 class FeedStats:
@@ -31,6 +34,24 @@ class FeedStats:
             if samples is None:
                 samples = self.latency_ms[key] = deque(maxlen=self.sample_size)
             samples.append((ev.ts_recv_ns - ev.ts_exch_ns) / 1e6)
+
+    def clock_warning(self) -> str:
+        """A message if this computer's clock looks wrong, else "". Call before ``report``."""
+        fastest: dict[str, float] = {}
+        for key, samples in self.latency_ms.items():
+            venue = key.split("/")[0]
+            if samples and not venue.startswith("chainlink"):  # Chainlink really is 1-2 s late
+                fastest[venue] = min(fastest.get(venue, float("inf")), min(samples))
+        if len(fastest) < 2:
+            return ""
+        ms = min(fastest.values())
+        if _PLAUSIBLE_MS[0] <= ms <= _PLAUSIBLE_MS[1]:
+            return ""
+        direction = "fast" if ms > 0 else "slow"
+        return (
+            f"this computer's clock looks about {abs(ms) / 1000:.1f} s {direction}: the time left in every "
+            "market is off by that much. Turn on automatic time sync"
+        )
 
     def report(self, interval_s: float) -> list[str]:
         """One line per stream since the last report; resets the counters."""

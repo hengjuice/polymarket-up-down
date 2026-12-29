@@ -3,7 +3,7 @@
 - ``live``: record
 - ``data``: inspect, import markets|binance|trades
 - ``research``: calibrate, reprice, proxy-check, grade-history
-- ``trading``: backtest, strategies
+- ``trading``: backtest, paper, paper-report, strategies
 
 To add a command, give a module a ``register(sub)`` function that adds its
 parsers with ``set_defaults(func=handler)``, and list it in ``COMMAND_GROUPS``.
@@ -21,7 +21,7 @@ COMMAND_GROUPS = (live, data, research, trading)
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="cbin", description="Record, research and backtest Up or Down markets.")
+    parser = argparse.ArgumentParser(prog="cbin", description="Record, research, backtest and paper trade Up or Down markets.")
     parser.add_argument("-v", "--verbose", action="store_true")
     sub = parser.add_subparsers(dest="command", required=True)
     for group in COMMAND_GROUPS:

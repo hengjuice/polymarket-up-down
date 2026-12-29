@@ -92,6 +92,8 @@ class FairValueTaker(Strategy):
             if not math.isnan(meta.min_size) and shares < meta.min_size:
                 continue
             order = self.ctx.buy(token, price=ask, size=shares, tag=f"{outcome} edge={edge:.3f}")
+            if order is None:
+                continue  # not enough cash right now
             self.traded.add(pred.slug)
             self.decisions.append(
                 Decision(now_ns, pred.slug, outcome, pred.tau_s, prob, ask, fee, edge, order.id)

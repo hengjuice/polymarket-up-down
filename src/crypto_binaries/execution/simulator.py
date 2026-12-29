@@ -97,6 +97,8 @@ class SimExchange:
         self._level_size: dict[LevelKey, float] = {}
         self._traded: dict[LevelKey, float] = defaultdict(float)
         self._listeners: list[Callable[[Fill], None]] = []
+        self._done_listeners: list[Callable[[Order], None]] = []
+        self._halted = ""
         self._ids = itertools.count(1)
         bus.subscribe(self._on_meta, MarketMeta)
         bus.subscribe(self._on_book, BookEvent)
@@ -106,6 +108,20 @@ class SimExchange:
 
     def on_fill(self, listener: Callable[[Fill], None]) -> None:
         self._listeners.append(listener)
+
+    def on_done(self, listener: Callable[[Order], None]) -> None:
+        """Call ``listener(order)`` once per order, when it is filled, cancelled or rejected."""
+        self._done_listeners.append(listener)
+
+    def halt(self, reason: str) -> None:
+        """Turn away every new order. Orders already sent carry on."""
+        self._halted = reason
+
+    def close(self, reason: str) -> None:
+        """Cancel everything still open, at once."""
+        self.halt(reason)
+        for order in self.open_orders():
+            self._cancel(order, reason)
 
     def submit(self, token: str, side: str, price: float, size: float, kind: str, *, tag: str = "") -> Order:
         now = self.loop.now_ns
@@ -122,10 +138,13 @@ class SimExchange:
             arrive_ns=now + self.latency_ns,
             tag=tag,
         )
+        if self._halted:
+            order.status, order.reason = REJECTED, self._halted
+            return order  # not recorded: a halted strategy may keep trying
         self.orders[order.id] = order
         problem = self._validate(order)
         if problem:
-            order.status, order.reason = REJECTED, problem
+            self._finish(order, REJECTED, problem)
             return order
         self.loop.call_at(order.arrive_ns, lambda t, o=order: self._arrive(o, t))
         return order
@@ -161,14 +180,13 @@ class SimExchange:
         if order.kind == TAKER:
             if book is not None:
                 self._take(order, book, now)
-            if order.is_complete():
-                order.status = FILLED
-            else:
-                order.status = CANCELLED
-                order.reason = (
+            if not order.done:
+                self._finish(
+                    order,
+                    CANCELLED,
                     "unfilled remainder (immediate-or-cancel)"
                     if order.filled > 0
-                    else "nothing available at or better than the limit"
+                    else "nothing available at or better than the limit",
                 )
             return
         best_opposite = (book.best_ask() if order.side == BUY else book.best_bid()) if book else float("nan")
@@ -176,7 +194,7 @@ class SimExchange:
             order.side == SELL and best_opposite >= order.price - _EPS
         )
         if crosses:
-            order.status, order.reason = REJECTED, "post-only order would trade immediately"
+            self._finish(order, REJECTED, "post-only order would trade immediately")
             return
         order.status = RESTING
         levels = (book.bids if order.side == BUY else book.asks) if book else {}
@@ -228,11 +246,21 @@ class SimExchange:
         self.fills.append(fill)
         for listener in self._listeners:
             listener(fill)
+        if order.done:
+            self._announce(order)
+
+    def _finish(self, order: Order, status: str, reason: str) -> None:
+        order.status, order.reason = status, reason
+        self._announce(order)
+
+    def _announce(self, order: Order) -> None:
+        for listener in self._done_listeners:
+            listener(order)
 
     def _cancel(self, order: Order, reason: str) -> None:
         if order.done:
             return
-        order.status, order.reason = CANCELLED, reason
+        self._finish(order, CANCELLED, reason)
         self._prune(order.token)
 
     def _prune(self, token: str) -> None:

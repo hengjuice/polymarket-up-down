@@ -47,6 +47,7 @@ class WsFeed(abc.ABC):
         self.parse_errors = 0
         self.connects = 0
         self.last_msg_ns = 0
+        self.last_error = ""
         self._close_reason = ""
 
     # ---- venue-specific -------------------------------------------------
@@ -78,6 +79,7 @@ class WsFeed(abc.ABC):
                 if stop.is_set():
                     break  # errors while closing on shutdown are expected
                 detail = f"{type(exc).__name__}: {exc}"
+                self.last_error = self.last_error or detail
                 self._status("disconnected", detail)
                 log.warning("%s: %s; reconnecting", self.name, detail)
             if stop.is_set():
@@ -145,10 +147,13 @@ class WsFeed(abc.ABC):
             events = self.parse(_decode(raw), ts_recv_ns)
         except Exception as exc:  # noqa: BLE001 - count and keep going
             self.parse_errors += 1
+            self.last_error = str(exc)
             if self.parse_errors <= 5 or self.parse_errors % 1000 == 0:
                 log.warning("%s: parse error #%d: %s | %r", self.name, self.parse_errors, exc, raw[:200])
             return
         publish = self.bus.publish
+        if events:
+            self.last_error = ""
         for event in events:
             publish(event)
 
