@@ -4,14 +4,15 @@ It exists to exercise the replay engine and fill simulator end to end, and as
 a baseline for the real strategy work (roadmap step 3). Rules:
 
 - Every ``check_every_s``, price each running event with one fair-value model
-  (``lognormal-v3`` by default), using the settlement rule stated in the
+  (``lognormal-v4`` by default), using the settlement rule stated in the
   event's text.
 - For each side, edge = model probability - best ask - taker fee per share.
 - If the better side's edge is at least ``min_edge``, send one taker order for
   ``stake`` dollars at the current best ask, and never trade that event again.
 - Hold the shares until the event resolves.
 
-It deliberately ignores the faster exchange feeds; using them is step 3.
+The default model needs Chainlink and at least one exchange feed in the data;
+without an exchange feed it makes no trades (use ``--set model=lognormal-v3``).
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ from crypto_binaries.strategies.registry import register_strategy
 
 @dataclass
 class FairValueTakerConfig:
-    model: str = "lognormal-v3"
+    model: str = "lognormal-v4"  # needs an exchange feed; lognormal-v3 needs only Chainlink
     min_edge: float = 0.03  # dollars per share, after fees
     stake: float = 50.0  # dollars per event
     min_tau_s: float = 10.0  # do not trade in the last seconds of a window

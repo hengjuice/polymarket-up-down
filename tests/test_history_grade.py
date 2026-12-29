@@ -98,5 +98,10 @@ def test_grade_end_to_end(tmp_path):
     quoted = ~np.isnan(g.p_market)
     # Trades at +20 s and +200 s; each is the market price for the next 3 grid moments (10, 20, 30 s later).
     assert quoted.sum() == 288 * 6
+    late = grade(tmp_path, "btc-5m", "BTC", price="late")
+    latest = grade(tmp_path, "btc-5m", "BTC", price="latest")
+    # The outcomes here are random, so only check that each option prices a different moment.
+    assert not np.allclose(late.p_model, g.p_model) and not np.allclose(latest.p_model, g.p_model)
+    assert "latest price (like v4)" in report(latest)
     text = report(g)
     assert "Graded 288 of 288" in text and "By time left" in text and "Reliability" in text
