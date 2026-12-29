@@ -7,6 +7,7 @@ Reference details behind the [README](../README.md).
 - [Historical data](#historical-data)
 - [Reading the calibration report](#reading-the-calibration-report)
 - [Reading the backtest report](#reading-the-backtest-report)
+- [Paper trading](#paper-trading)
 - [Writing a strategy](#writing-a-strategy)
 - [Findings so far](#findings-so-far)
 - [Code layout](#code-layout)
@@ -23,13 +24,17 @@ Reference details behind the [README](../README.md).
 | `hyperliquid` | Perpetual futures best bid/ask and trades | ~10/s | A lighter second futures venue |
 
 Model v4 uses the exchange feeds to estimate where Chainlink is now, because
-Chainlink's own price arrives about 2 s late. It works with any one of them
+Chainlink's own price arrives about 1.5 s late. It works with any one of them
 and gives more weight to whichever has tracked Chainlink best in the last
 minute or so. With no exchange feed, or no Chainlink, it makes no prediction.
 
 If the recorder logs `chainlink_not_entitled`, the Chainlink key in `.env` no
 longer has access to the price streams. Everything else is still recorded, but
 no model can price markets until the key works again.
+
+If it warns that this computer's clock looks fast or slow, turn on Windows'
+time sync (Settings > Time & language > Date & time > Set time automatically).
+Every live model and paper order depends on knowing how many seconds are left.
 
 ## Files in data/
 
@@ -44,6 +49,7 @@ every 5 minutes. Open them with pandas, polars or DuckDB.
 | `markets` | Market discovered: window, fees, settlement rule |
 | `resolutions` | Outcome, usually 2 to 6 minutes after the window ends, with the official strike and final price when Polymarket publishes them |
 | `predictions` | Model prediction for one market at one moment |
+| `orders`, `fills` | Paper trading only: each finished order, and each simulated fill |
 | `feed_status` | Feed connect, disconnect or stall |
 | `raw` | Venue message not parsed yet, kept as-is |
 
@@ -95,7 +101,8 @@ Feb–Nov) keeps it under an hour and is plenty for grading. `grade-history` pri
 5 s average scaled to match that strike at the window start. It compares the
 model with the last trade price (ignored if older than 30 s) against the
 official outcome, overall, by time left, by settlement rule and by month.
-`--price late` gives the model a price 2 s old, as v3 sees live, and
+`--price late` gives the model a price 2 s old, a little worse than what v3
+sees live (about 1.5 s), and
 `--price latest` the newest one, as v4 aims for.
 Close calls (official move under 2 bp) are shown separately, because the
 Binance stand-in decides about 1 in 10 of them the wrong way.
@@ -153,10 +160,40 @@ The fill simulator models what usually makes backtests too optimistic:
 | `max DD $` | Largest fall from a previous high in account value |
 | `mk 5s c` | Markout: cents per share the price moved for (+) or against (−) each fill 5 s later |
 
+## Paper trading
+
+`cbin paper` runs a strategy on live markets with simulated orders. Nothing is
+sent to Polymarket and no account is used.
+
+```powershell
+uv run cbin paper --series btc-5m,eth-5m              # until Ctrl-C
+uv run cbin paper --duration 14400 --set min_edge=0.05 # 4 hours, then settle and stop
+uv run cbin paper-report                              # results of every saved session
+```
+
+- **Fills** come from the same simulator as backtests: an order reaches the
+  live book after `--latency-ms` (150 by default) and gets whatever is there.
+  It cannot tell how other traders would have reacted to a real order.
+- **The account** starts at `--cash` ($1,000) for each session. An order it
+  cannot pay for is not sent.
+- **When a feed drops**, the affected market's book is forgotten until the feed
+  is back, so nothing is filled at a frozen price. Without Chainlink the models
+  make no predictions, so `fair-value-taker` does not trade; the status log
+  says which feed is not working.
+- **Stopping**: with `--duration`, new orders stop when the time is up and the
+  session waits up to `--settle-wait` seconds for the markets it holds. Ctrl-C
+  stops at once; `paper-report` looks up the missing outcomes later.
+- **Everything is saved** in `data-paper/`: market data as in a recording, plus
+  the tables `orders` and `fills`. So `cbin backtest data-paper` replays the
+  same period. A strategy that reacts to events makes the same trades; one that
+works on a timer, like `fair-value-taker`, checks at slightly different moments
+and can differ a little. The replay also goes on trading through the time a
+session only spent waiting for results.
+
 ## Writing a strategy
 
 A strategy is a `Strategy` subclass that uses only the `Context` it is given,
-so the same code runs in backtests and, later, in paper trading. Its settings
+so the same code runs in backtests and in paper trading. Its settings
 are a small dataclass, which the command line fills from `--set key=value`:
 
 ```powershell
@@ -188,9 +225,11 @@ new one.
 | 2026-12-01 | Binance as a Chainlink stand-in (Feb–Nov 2026, 71,286 BTC 5-minute markets with official prices): Binance's 1-second close averaged over 3–5 s gets the outcome right on 97.6% of TWAP markets and 96.9% of point markets, but only about 90% and 87% of close calls (official move under 2 bp). The median error in (final − strike) is 0.22 bp (TWAP) and 0.39 bp (point). Binance (USDT) sits 7–9 bp above Chainlink (USD), which cancels out in the outcome |
 | 2026-12-01 | Year-long grade (`grade-history`, 4,444 BTC 5-minute markets Feb–Nov, 1 in 16, 128k moments): v3's formula with the Binance stand-in is 4.1% worse than the market's last trade overall, the same gap as live v3 against the order-book mid. Away from close calls it is nearly level (−0.8%); with 2–5 minutes left −1.7%. It falls far behind in the last minute (−19% to −49%), where the stand-in's small errors decide the outcome, so that part says more about Binance than about the model. Stable month to month (−1.4% to −8.9%) |
 | 2026-12-01 | Imported history: 95,569 BTC 5-minute markets from 2025-12-18 to 2026-12-01 (95% of windows; the rest never ran). Gamma's rules text marks markets from 2026-08-07 as TWAP and earlier ones as point-price. Official strike and final prices exist from 2026-02-19 (71,375 markets) and agree with every outcome |
-| 2026-12-29 | Exchange prices show where Chainlink is before its tick arrives. Error against Chainlink's price for that second (Coinbase and Hyperliquid combined, ~2.3 h): BTC 0.49 bp instead of 1.10, ETH 0.64 instead of 1.32, SOL 0.67 instead of 1.32 |
-| 2026-12-29 | v4 (v3 plus that estimate) over the year of history: 3.3% behind the market's last trade with the latest price, 5.0% behind with a price 2 s late, better in every resample of 4,428 markets. Away from close calls it is level with the market (+0.1%) |
-| 2026-12-29 | v4 on the live recording: 4.3% behind the order-book mid against 4.7% for v3 (78 markets; 97% likely to be a real improvement, nearly all of it in the last minute) |
+| 2026-12-29 | Exchange prices show where Chainlink is before its tick arrives. Error against Chainlink's price for that second (Coinbase and Hyperliquid combined, ~2.3 h): BTC 0.38 bp instead of 0.88, ETH 0.49 instead of 1.06, SOL 0.53 instead of 1.05 |
+| 2026-12-29 | v4 (v3 plus that estimate) over the year of history: 3.3% behind the market's last trade with the latest price, 4.5% behind with a price 1 s late and 5.0% with one 2 s late (v3 live: about 1.5 s), better in every resample of 4,428 markets. Away from close calls it is level with the market (+0.1%) |
+| 2026-12-29 | v4 on the live recording: 4.2% behind the order-book mid against 4.8% for v3 (78 markets; 96% likely to be a real improvement, nearly all of it in the last minute) |
+| 2026-12-29 | This computer's clock was 0.65 to 1.6 s fast during the November and December recordings, and 1.35 s fast on 2026-12-29 (Windows' time service was off). The three rows above correct for it. Uncorrected, v3 and v4 come out at 4.7% and 4.3%, so it did not change any conclusion |
+| 2026-12-29 | Paper trading and replay agree: a test strategy placed 30 orders on live BTC and ETH markets, and replaying the recording gave the same price, size filled and status for all 30 |
 | 2026-12-29 | Tried and dropped, on the year of history (chosen on Feb–Aug, checked on Sep–Nov): 5-minute and 1-hour volatility windows and blends of them, and momentum over 30 s to 5 min. None helped on the check months |
 
 Still open: the exact fee formula, whether volatility is still underestimated
@@ -207,7 +246,7 @@ src/crypto_binaries/
 ├── models/         probability formulas, live predictor
 ├── strategies/     strategy interface, registry, strategies
 ├── execution/      orders, fees, portfolio, fill simulator
-├── engine/         recorder, replay, backtest, reprice
+├── engine/         live sessions, recorder, paper trading, replay, backtest, reprice
 ├── research/       calibration, proxy check, history grading
 ├── storage/        Parquet writer and reader
 └── cli/            the cbin command, one file per group

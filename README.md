@@ -35,6 +35,8 @@ uv run cbin record --series btc-5m,eth-5m --feeds chainlink,coinbase,hyperliquid
 uv run cbin inspect data   # what has been recorded
 uv run cbin calibrate data # how good is the model?
 uv run cbin backtest data  # would a strategy make money?
+uv run cbin paper          # run the strategy live with pretend money (Ctrl-C stops it)
+uv run cbin paper-report   # how did it do?
 ```
 
 Results only mean something after about **50 resolved markets** (4 hours or
@@ -79,6 +81,8 @@ have been filled at, after delay, queue position and fees.
 | `cbin import trades` | Downloads every Polymarket trade of imported markets (`--every 16` samples 1 market in 16) |
 | `cbin grade-history` | Grades the model over imported history against the market's own trade prices |
 | `cbin backtest` | Replays a recording through a strategy. `--set min_edge=0.05` changes a setting; `--latency-ms 0,150,500` compares order delays |
+| `cbin paper` | Runs a strategy on live data with simulated orders. Takes the same `--strategy` and `--set` options as `backtest`; records everything to `data-paper/` |
+| `cbin paper-report` | Shows the results of saved paper sessions, looking up any outcomes that were missed |
 | `cbin strategies` | Lists the strategies and their settings |
 
 Every option is listed by `uv run cbin <command> --help`.
@@ -88,7 +92,7 @@ Every option is listed by `uv run cbin <command> --help`.
 | | |
 |---|---|
 | **Data** | Recording works, including Chainlink's own 60-second average (via PolyBolt). Recordings from 2026-11-30 13:49 to 2026-12-01 have no Chainlink prices (feed moved) |
-| **Model** | v4 estimates where Chainlink is now from exchange prices. It is 4.3% behind the market live (v3: 4.7%, 78 markets) and 3.3% behind over a year of history (v3: 5.0%, 4,428 markets). It does not beat the market yet |
+| **Model** | v4 estimates where Chainlink is now from exchange prices. It is 4.2% behind the market live (v3: 4.8%, 78 markets) and 3.3% behind over a year of history (v3: about 4.7%, 4,428 markets). It does not beat the market yet |
 | **Backtests** | Work. Order speed matters: the same trades made $107 with no delay and $20 with 500 ms |
 
 ## Next steps
@@ -99,7 +103,8 @@ Every option is listed by `uv run cbin <command> --help`.
 - [x] Model v3: price the real settlement rule
 - [x] Move the Chainlink feed to PolyBolt
 - [x] Model v4: use faster exchange feeds to anticipate Chainlink
-- [ ] Strategy, then live paper trading
+- [x] Live paper trading
+- [ ] A strategy that beats the market
 - [ ] More markets (ETH, SOL, XRP, 15-minute, Kalshi)
 
 ## More
