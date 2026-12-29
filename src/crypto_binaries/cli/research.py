@@ -32,9 +32,11 @@ def register(sub: argparse._SubParsersAction) -> None:
     pcx.add_argument("--series", default="btc-5m")
     pcx.set_defaults(func=proxy_check)
 
-    gh = sub.add_parser("grade-history", help="grade model v3 over imported history against trade prices")
+    gh = sub.add_parser("grade-history", help="grade the model over imported history against trade prices")
     gh.add_argument("root", nargs="?", default="history")
     gh.add_argument("--series", default="btc-5m")
+    gh.add_argument("--price", default="smoothed", choices=["smoothed", "late", "latest"],
+                    help="price the model sees: 5 s average, the same 2 s late (v3 live: ~1.5 s), or the latest (v4)")
     gh.set_defaults(func=grade_history)
 
 
@@ -78,7 +80,7 @@ def grade_history(args: argparse.Namespace) -> None:
 
     spec = SeriesSpec.parse(args.series)
     try:
-        g = grade(args.root, spec.key, spec.asset.upper())
+        g = grade(args.root, spec.key, spec.asset.upper(), price=args.price)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
     print(report(g))

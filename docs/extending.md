@@ -19,7 +19,7 @@ src/crypto_binaries/
 ├── models/         probability formulas and the live predictor
 ├── strategies/     the Strategy interface, a registry, and each strategy
 ├── execution/      orders, fees, portfolio, fill simulator
-├── engine/         things that run: recorder, replay, backtest, reprice
+├── engine/         things that run: live sessions, recorder, paper, replay, backtest, reprice
 ├── research/       calibration, proxy check, history grading
 ├── storage/        Parquet writer and reader
 └── cli/            the cbin command, one file per group of commands
@@ -100,7 +100,7 @@ class MyStrategy(Strategy):
    `cbin strategies` lists every strategy and its settings.
 
 Use only the `Context`: the clock, books, orders and positions. That is what
-lets the same code run in a backtest today and in paper trading later.
+lets the same code run in a backtest and in paper trading (`cbin paper`).
 
 ## Backtest on historical data
 
@@ -114,25 +114,26 @@ sources:
   it. To backtest a strategy on it, the fill simulator needs a fill rule for
   trades instead of books (for example: fill at the next trade price at or
   better than the limit). That belongs in `execution/` as a second exchange
-  with the same methods as `SimExchange`, chosen in `engine/backtest.py`.
+  with the same methods as `SimExchange`, chosen in `engine/desk.py`.
 
-## Paper trading on live data
+## How paper trading fits together
 
-Everything a strategy touches goes through `Context`, which takes a `Clock`
-(`core/clock.py`). Backtests use `SimLoop`, a clock driven by the replayed
-data. Paper trading needs:
+Backtests and paper trading share everything except time and data:
 
-1. A **live clock**: a class with the same four methods (`now_ns`, `call_at`,
-   `call_later`, `every`) built on `asyncio` and wall time.
-2. An **`engine/paper.py`** that wires what `engine/recorder.py` wires (feeds,
-   market registry, books, the Parquet sink) plus what `engine/backtest.py`
-   wires (`SimExchange`, `Portfolio`, `Context`, the strategy), using the
-   live clock.
-3. A `cbin paper` command in `cli/trading.py`.
+| | Backtest | Paper |
+|---|---|---|
+| Events | A recording, replayed (`engine/replay.py`) | Live feeds (`engine/live.py`) |
+| Clock | `SimLoop` | `LiveClock` (both in `core/clock.py`) |
+| Orders, fills, account | `Desk` (`engine/desk.py`) | The same `Desk` |
+| Runner | `engine/backtest.py` | `engine/paper.py` |
 
-The simulator then fills orders against live books. To keep a record of a
-session, add order and fill events to `core/events.py` and publish them on the
-bus; the Parquet sink saves every event it sees.
+A strategy that uses only its `Context` runs in both without changes. To trade
+real money later, an exchange with the methods of `SimExchange` that sends
+orders to Polymarket would take its place in the `Desk`.
+
+To add something else that runs on live data, create a `LiveSession`,
+subscribe to its `bus` before calling `run`, and use its hooks (`on_status`,
+`on_time_up`, `on_stop`).
 
 ## Add a command
 

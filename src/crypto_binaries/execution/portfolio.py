@@ -50,6 +50,7 @@ class Portfolio:
         self.positions: dict[str, float] = {}
         self.avg_cost: dict[str, float] = {}
         self.ledgers: dict[str, EventLedger] = {}
+        self._last_bid: dict[str, float] = {}
         self._meta_by_token: dict[str, MarketMeta] = {}
         self._meta_by_slug: dict[str, MarketMeta] = {}
         bus.subscribe(self._on_meta, MarketMeta)
@@ -79,14 +80,20 @@ class Portfolio:
         ledger.fees += fill.fee
 
     def equity(self, books: BookStore) -> float:
-        """Cash plus every position marked at its best bid (what it could be sold for now)."""
+        """Cash plus every position marked at its best bid (what it could be sold for now).
+
+        When a token has no book at all (live: its feed dropped, or the event
+        ended and awaits its result), the last known bid is used.
+        """
         value = self.cash
         for token, shares in self.positions.items():
             if shares <= _EPS:
                 continue
             book = books.books.get(token)
-            bid = book.best_bid() if book else math.nan
-            value += shares * (0.0 if math.isnan(bid) else bid)
+            if book is not None:
+                bid = book.best_bid()
+                self._last_bid[token] = 0.0 if math.isnan(bid) else bid
+            value += shares * self._last_bid.get(token, 0.0)
         return value
 
     def open_positions(self) -> dict[str, float]:

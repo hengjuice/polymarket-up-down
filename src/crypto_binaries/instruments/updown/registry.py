@@ -53,6 +53,7 @@ class MarketRegistry:
         self.resolution_poll_s = resolution_poll_s
         self.resolution_timeout_s = resolution_timeout_s
 
+        self.paused = False  # True = follow open events to the end, but open no new ones
         self.active: dict[str, MarketMeta] = {}
         self.pending: dict[str, MarketMeta] = {}
         self.resolved: set[str] = set()
@@ -76,7 +77,8 @@ class MarketRegistry:
                 self.active.clear()
 
     async def step(self, client: httpx.AsyncClient, now: float) -> None:
-        await self._discover(client, now)
+        if not self.paused:
+            await self._discover(client, now)
         await self._retire(now)
         await self._resolve(client, now)
 

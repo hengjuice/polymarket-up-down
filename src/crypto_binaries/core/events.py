@@ -142,8 +142,8 @@ class Prediction(msgspec.Struct, frozen=True):
     tau_s: float  # seconds to the end of the window
     strike: float  # Chainlink price at the window start
     strike_ts_ns: int  # oracle timestamp of the tick used as the strike
-    spot: float  # latest Chainlink price
-    spot_ts_ns: int  # oracle timestamp of ``spot``
+    spot: float  # price used: latest Chainlink tick, or v4's estimate of it now
+    spot_ts_ns: int  # oracle timestamp of ``spot`` (v4: the decision time)
     sigma: float  # log-vol per sqrt-second
     twap_window_s: int
     realized_avg: float  # mean oracle price inside the TWAP window so far (NaN before it)
@@ -152,6 +152,49 @@ class Prediction(msgspec.Struct, frozen=True):
     up_bid: float
     up_ask: float
     up_mid: float  # NaN unless both sides are quoted
+
+
+class OrderEvent(msgspec.Struct, frozen=True):
+    """A paper order in its final state (filled, cancelled or rejected)."""
+
+    TABLE: ClassVar[str] = "orders"
+
+    session: str  # start time of the paper session, e.g. "20261229T040000Z"
+    strategy: str
+    order_id: int  # unique within the session
+    slug: str
+    outcome: str  # "UP" | "DOWN"
+    token: str
+    side: str  # "buy" | "sell"
+    kind: str  # "taker" | "maker"
+    price: float  # limit price
+    size: float
+    filled: float
+    status: str
+    reason: str
+    tag: str
+    created_ns: int  # when the strategy decided
+    ts_recv_ns: int  # when the order was done
+
+
+class FillEvent(msgspec.Struct, frozen=True):
+    """One simulated fill of a paper order."""
+
+    TABLE: ClassVar[str] = "fills"
+
+    session: str
+    strategy: str
+    order_id: int
+    slug: str
+    outcome: str
+    token: str
+    side: str
+    price: float
+    size: float
+    fee: float
+    liquidity: str
+    tag: str
+    ts_recv_ns: int
 
 
 class FeedStatus(msgspec.Struct, frozen=True):
@@ -184,6 +227,8 @@ ALL_EVENT_TYPES: tuple[type, ...] = (
     MarketMeta,
     Resolution,
     Prediction,
+    OrderEvent,
+    FillEvent,
     FeedStatus,
     RawMessage,
 )
