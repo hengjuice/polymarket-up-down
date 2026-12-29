@@ -22,9 +22,14 @@ Reference details behind the [README](../README.md).
 | `coinbase` | Spot price and trades | ~8/s | Likely part of Chainlink's average |
 | `hyperliquid` | Perpetual futures best bid/ask and trades | ~10/s | A lighter second futures venue |
 
-The model only uses Chainlink and the Polymarket book today. The exchange
-feeds are recorded so later models can anticipate Chainlink, which arrives
-about 1.4 s after Binance.
+Model v4 uses the exchange feeds to estimate where Chainlink is now, because
+Chainlink's own price arrives about 2 s late. It works with any one of them
+and gives more weight to whichever has tracked Chainlink best in the last
+minute or so. With no exchange feed, or no Chainlink, it makes no prediction.
+
+If the recorder logs `chainlink_not_entitled`, the Chainlink key in `.env` no
+longer has access to the price streams. Everything else is still recorded, but
+no model can price markets until the key works again.
 
 ## Files in data/
 
@@ -90,6 +95,8 @@ Feb–Nov) keeps it under an hour and is plenty for grading. `grade-history` pri
 5 s average scaled to match that strike at the window start. It compares the
 model with the last trade price (ignored if older than 30 s) against the
 official outcome, overall, by time left, by settlement rule and by month.
+`--price late` gives the model a price 2 s old, as v3 sees live, and
+`--price latest` the newest one, as v4 aims for.
 Close calls (official move under 2 bp) are shown separately, because the
 Binance stand-in decides about 1 in 10 of them the wrong way.
 
@@ -111,11 +118,12 @@ trading backtests on imported history can only be approximate.
 Rows within one market share a single outcome, so judge it by the number of
 markets (it warns below 50), not rows.
 
-| Model | Volatility estimate | Strike |
-|---|---|---|
-| `lognormal-v1` | From 1-second Chainlink moves | Price at the start |
-| `lognormal-v2` | From 30-second moves (Chainlink is smoothed, so 1-second moves understate it) | Price at the start |
-| `lognormal-v3` | Same as v2 | 60 s average before the start, as TWAP markets settle |
+| Model | Volatility estimate | Strike | Current price |
+|---|---|---|---|
+| `lognormal-v1` | From 1-second Chainlink moves | Price at the start | Last Chainlink tick |
+| `lognormal-v2` | From 30-second moves (Chainlink is smoothed, so 1-second moves understate it) | Price at the start | Last Chainlink tick |
+| `lognormal-v3` | Same as v2 | 60 s average before the start, as TWAP markets settle | Last Chainlink tick |
+| `lognormal-v4` | Same as v2 | Same as v3 | Chainlink's price now, estimated from the exchanges |
 
 New models only get logged live from the moment they exist. To grade one on
 older recordings, reprice them into a separate folder and calibrate that:
@@ -172,14 +180,18 @@ new one.
 | 2026-11-30 | Order delay matters: the same trades made $107 (0 ms), $35 (150 ms), $20 (500 ms) over 10 markets |
 | 2026-12-01 | Settlement compares a 60 s average at the end with a 60 s average before the start (68 of 69 markets; point prices 65) |
 | 2026-12-01 | v1 and v2 trail the market by ~9–13% Brier, mostly in the last minute |
-| 2026-12-01 | v3 (60 s average strike) trails the market by 4% overall and beats it in the last 30 s (Brier 0.086 vs 0.094); its probabilities are well calibrated (98% predictions came true 98% of the time). 78 markets |
+| 2026-12-01 | v3 (60 s average strike) trails the market by 4% overall; its probabilities are well calibrated (98% predictions came true 98% of the time). 78 markets. *Corrected 2026-12-29:* the claim that it beats the market in the last 30 s was wrong. It rested on 63 moments in 19 markets, 26 of them priced after the Chainlink feed had died |
 | 2026-12-01 | The remaining gap is early in the window (2–5 minutes left), where the market seems to know more: the case for using faster exchange feeds |
 | 2026-11-30 | Polymarket moved price feeds from RTDS to PolyBolt, which needs CLOB API credentials and a Chainlink Data Streams key. Recordings from about 13:49 UTC until the feed moved on 2026-12-01 have no Chainlink prices |
 | 2026-12-01 | PolyBolt also streams Chainlink's own 60-second average, the exact number TWAP markets settle on; it is now recorded as `chainlink-twap` |
 | 2026-12-01 | v3's strike, averaged from 1-second prices, matched Chainlink's own 60-second average at the window start to within 0.11 basis points (BTC) and 0.01 (ETH) |
 | 2026-12-01 | Binance as a Chainlink stand-in (Feb–Nov 2026, 71,286 BTC 5-minute markets with official prices): Binance's 1-second close averaged over 3–5 s gets the outcome right on 97.6% of TWAP markets and 96.9% of point markets, but only about 90% and 87% of close calls (official move under 2 bp). The median error in (final − strike) is 0.22 bp (TWAP) and 0.39 bp (point). Binance (USDT) sits 7–9 bp above Chainlink (USD), which cancels out in the outcome |
-| 2026-12-01 | Year-long grade (`grade-history`, 4,444 BTC 5-minute markets Feb–Nov, 1 in 16, 128k moments): v3's formula with the Binance stand-in is 4.1% worse than the market's last trade overall, the same gap as live v3 against the order-book mid. Away from close calls it is nearly level (−0.8%); with 2–5 minutes left −1.7%. It falls far behind in the last minute (−19% to −49%), where the stand-in's small errors decide the outcome, so that part says more about Binance than about the model (live v3 with real Chainlink beat the market there). Stable month to month (−1.4% to −8.9%) |
+| 2026-12-01 | Year-long grade (`grade-history`, 4,444 BTC 5-minute markets Feb–Nov, 1 in 16, 128k moments): v3's formula with the Binance stand-in is 4.1% worse than the market's last trade overall, the same gap as live v3 against the order-book mid. Away from close calls it is nearly level (−0.8%); with 2–5 minutes left −1.7%. It falls far behind in the last minute (−19% to −49%), where the stand-in's small errors decide the outcome, so that part says more about Binance than about the model. Stable month to month (−1.4% to −8.9%) |
 | 2026-12-01 | Imported history: 95,569 BTC 5-minute markets from 2025-12-18 to 2026-12-01 (95% of windows; the rest never ran). Gamma's rules text marks markets from 2026-08-07 as TWAP and earlier ones as point-price. Official strike and final prices exist from 2026-02-19 (71,375 markets) and agree with every outcome |
+| 2026-12-29 | Exchange prices show where Chainlink is before its tick arrives. Error against Chainlink's price for that second (Coinbase and Hyperliquid combined, ~2.3 h): BTC 0.49 bp instead of 1.10, ETH 0.64 instead of 1.32, SOL 0.67 instead of 1.32 |
+| 2026-12-29 | v4 (v3 plus that estimate) over the year of history: 3.3% behind the market's last trade with the latest price, 5.0% behind with a price 2 s late, better in every resample of 4,428 markets. Away from close calls it is level with the market (+0.1%) |
+| 2026-12-29 | v4 on the live recording: 4.3% behind the order-book mid against 4.7% for v3 (78 markets; 97% likely to be a real improvement, nearly all of it in the last minute) |
+| 2026-12-29 | Tried and dropped, on the year of history (chosen on Feb–Aug, checked on Sep–Nov): 5-minute and 1-hour volatility windows and blends of them, and momentum over 30 s to 5 min. None helped on the check months |
 
 Still open: the exact fee formula, whether volatility is still underestimated
 after fixing the rule, and this computer's clock accuracy (keep Windows Time on).

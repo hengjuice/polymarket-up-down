@@ -88,7 +88,7 @@ Every option is listed by `uv run cbin <command> --help`.
 | | |
 |---|---|
 | **Data** | Recording works, including Chainlink's own 60-second average (via PolyBolt). Recordings from 2026-11-30 13:49 to 2026-12-01 have no Chainlink prices (feed moved) |
-| **Model** | v3 uses the real strike (a 60-second average) and is 4% behind the market overall, down from 12%; in the last 30 seconds it beats the market (78 markets) |
+| **Model** | v4 estimates where Chainlink is now from exchange prices. It is 4.3% behind the market live (v3: 4.7%, 78 markets) and 3.3% behind over a year of history (v3: 5.0%, 4,428 markets). It does not beat the market yet |
 | **Backtests** | Work. Order speed matters: the same trades made $107 with no delay and $20 with 500 ms |
 
 ## Next steps
@@ -98,7 +98,7 @@ Every option is listed by `uv run cbin <command> --help`.
 - [x] Replay engine and fill simulator
 - [x] Model v3: price the real settlement rule
 - [x] Move the Chainlink feed to PolyBolt
-- [ ] Model v4: use faster exchange feeds to anticipate Chainlink
+- [x] Model v4: use faster exchange feeds to anticipate Chainlink
 - [ ] Strategy, then live paper trading
 - [ ] More markets (ETH, SOL, XRP, 15-minute, Kalshi)
 
