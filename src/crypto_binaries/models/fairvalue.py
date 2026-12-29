@@ -28,7 +28,7 @@ first (a window the recorder joined late is skipped, not given a guess):
   45 ticks in that minute. Used by v3 for TWAP-rule markets; point-rule
   markets keep the point strike.
 
-Current price: v1-v3 use the last Chainlink tick, which is about 2 s old. v4
+Current price: v1-v3 use the last Chainlink tick, which is about 1.5 s old. v4
 uses the estimate from exchange prices, and emits nothing when there is no
 estimate; it never falls back to the older price.
 
@@ -83,7 +83,7 @@ MODELS: tuple[ModelSpec, ...] = (
     # 60 s Chainlink average before the window opens.
     ModelSpec("lognormal-v3", vol_halflife_s=600.0, vol_horizon_s=30.0, strike_rule=TWAP60),
     # v3 with an up-to-date price: where the exchanges say Chainlink is now,
-    # instead of the last tick, which is ~2 s old.
+    # instead of the last tick, which is ~1.5 s old.
     ModelSpec("lognormal-v4", vol_halflife_s=600.0, vol_horizon_s=30.0, strike_rule=TWAP60, price=NOWCAST),
 )
 

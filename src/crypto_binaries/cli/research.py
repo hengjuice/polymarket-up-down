@@ -36,7 +36,7 @@ def register(sub: argparse._SubParsersAction) -> None:
     gh.add_argument("root", nargs="?", default="history")
     gh.add_argument("--series", default="btc-5m")
     gh.add_argument("--price", default="smoothed", choices=["smoothed", "late", "latest"],
-                    help="price the model sees: 5 s average, the same 2 s late (v3 live), or the latest (v4)")
+                    help="price the model sees: 5 s average, the same 2 s late (v3 live: ~1.5 s), or the latest (v4)")
     gh.set_defaults(func=grade_history)
 
 

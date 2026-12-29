@@ -1,6 +1,6 @@
 """Where is Chainlink right now? An estimate from faster exchange prices.
 
-Chainlink's price reaches us about 2 s after the fact, while exchange quotes
+Chainlink's price reaches us about 1.5 s after the fact, while exchange quotes
 arrive within 0.1-0.5 s. ``OracleNowcast`` turns the exchanges' latest quotes
 into an estimate of the Chainlink price at this moment:
 

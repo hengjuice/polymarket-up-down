@@ -7,7 +7,7 @@ coverage, at moments every 10 s from 290 s to 10 s before the end:
 - current price: Binance's close averaged over 5 s, scaled so that at the
   window start it equals the official strike. This removes the USDT/USD offset
   market by market and leaves Binance's moves as a stand-in for Chainlink's.
-  ``price`` picks which moment is used (see ``PRICES``): ``late`` is what v3
+  ``price`` picks which moment is used (see ``PRICES``): ``late`` is close to what v3
   sees live, ``latest`` is what v4 aims for;
 - volatility: like v3, from overlapping 30 s moves over the previous 20 minutes;
 - model: v3's formula, under each market's own settlement rule (point or
@@ -46,7 +46,7 @@ TAU_BUCKETS = [(0, 30), (30, 60), (60, 120), (120, 300)]
 MIN_MARKETS = 50
 PRICES = {  # name -> (seconds averaged, seconds late, description)
     "smoothed": (SMOOTH_S, 0, "Binance 5 s average"),
-    "late": (SMOOTH_S, 2, "Binance 5 s average, 2 s late (like v3 live)"),
+    "late": (SMOOTH_S, 2, "Binance 5 s average, 2 s late (v3 live: about 1.5 s)"),
     "latest": (1, 0, "Binance's latest price (like v4)"),
 }
 
