@@ -186,9 +186,9 @@ uv run cbin paper-report                              # results of every saved s
 - **Everything is saved** in `data-paper/`: market data as in a recording, plus
   the tables `orders` and `fills`. So `cbin backtest data-paper` replays the
   same period. A strategy that reacts to events makes the same trades; one that
-works on a timer, like `fair-value-taker`, checks at slightly different moments
-and can differ a little. The replay also goes on trading through the time a
-session only spent waiting for results.
+  works on a timer, like `fair-value-taker`, checks at slightly different moments
+  and can differ a little. The replay also goes on trading through the time a
+  session only spent waiting for results.
 
 ## Writing a strategy
 
